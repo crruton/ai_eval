@@ -15,6 +15,10 @@
 
 * [Регламент git, MR и CI](process/git-regulation.md)
 
+## Решения
+
+* [Реестр решений (ADR)](decisions/README.md)
+
 ## Анализ
 
 * [Обзор анализа](analysis/README.md)

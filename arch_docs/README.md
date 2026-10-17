@@ -9,6 +9,7 @@
 | Продукт | [service-design.md](service-design.md) | цели, метрики, приёмка, риски |
 | Безопасность | [security/secrets.md](security/secrets.md) | Vault, переменные окружения, ротация |
 | Процесс | [process/git-regulation.md](process/git-regulation.md) | ветки, MR, CI, защита веток |
+| Решения | [decisions/README.md](decisions/README.md) | ADR: git-поток, Vault, язык, защита веток, видимость репо |
 | Анализ | [analysis/README.md](analysis/README.md) | ценность фич, техдолг, дрейф и план |
 
 ## Правило актуализации
