@@ -201,15 +201,16 @@ CI настроен, см. `.github/workflows/ci.yml`.
 
 ## 12. Запуск локально
 
-```bash
-cd backend/deploy
-cp .env.example .env          # заполнить значения (локально, без Vault)
-docker compose up --build
-docker compose up -d --scale runner=3
+```powershell
+docker compose -f backend/deploy/vault/docker-compose.yml up -d
+powershell -ExecutionPolicy Bypass -File backend/deploy/vault/bootstrap.ps1 -AdminEmail <почта>   # один раз
+powershell -ExecutionPolicy Bypass -File backend/deploy/vault/run-compose.ps1 up -d --build
+powershell -ExecutionPolicy Bypass -File backend/deploy/vault/run-compose.ps1 up -d --scale runner=3
 ```
 
-Первый запуск скачивает модели Ollama (около 2 ГБ): `docker compose logs -f model-init`.
-Вход: `http://localhost:8080`, почта и пароль из `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
+Секреты (`POSTGRES_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`) читаются из Vault скриптом `run-compose.ps1`.
+Первый запуск скачивает модели Ollama (около 2 ГБ): `docker compose -f backend/deploy/docker-compose.yml logs -f model-init`.
+Вход: `http://localhost:8080`, почта и пароль из Vault (`kv/aieval/dev`). Подробности: [backend/deploy/vault/README.md](../backend/deploy/vault/README.md).
 
 Разработка без Docker:
 

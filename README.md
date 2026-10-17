@@ -15,18 +15,22 @@
 
 Требуется Docker Desktop.
 
-```bash
-cd backend/deploy
-cp .env.example .env        # заполнить POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD
-docker compose up --build   # первый запуск качает модели Ollama (около 2 ГБ)
+Секреты хранятся в Vault (локальный Vault в Docker). Файл `.env` не нужен.
+
+```powershell
+docker compose -f backend/deploy/vault/docker-compose.yml up -d        # Vault
+powershell -ExecutionPolicy Bypass -File backend/deploy/vault/bootstrap.ps1 -AdminEmail <почта>   # один раз
+powershell -ExecutionPolicy Bypass -File backend/deploy/vault/run-compose.ps1 up -d --build      # стек
 ```
 
-Открыть `http://localhost:8080`, войти почтой и паролем администратора из `.env`.
+Открыть `http://localhost:8080`. Пароль администратора: команда в [backend/deploy/vault/README.md](backend/deploy/vault/README.md).
+Первый запуск качает модели Ollama (около 2 ГБ) отдельным сервисом `model-init`.
 
-Масштабирование worker: `docker compose up -d --scale runner=3`.
+Масштабирование worker: `run-compose.ps1 up -d --scale runner=3`.
 
-В окружениях dev, stage и prod значения секретов берутся из Vault, а не из `.env`.
-См. [arch_docs/security/secrets.md](arch_docs/security/secrets.md).
+Без Vault (только для отладки) можно передать переменные окружения напрямую: `POSTGRES_PASSWORD`,
+`ADMIN_EMAIL`, `ADMIN_PASSWORD` и `docker compose -f backend/deploy/docker-compose.yml up`. Compose не имеет
+значений по умолчанию и откажется стартовать без них. Правила: [arch_docs/security/secrets.md](arch_docs/security/secrets.md).
 
 ## Структура репозитория
 

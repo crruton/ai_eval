@@ -1,11 +1,10 @@
 # AI Eval — локальный стек.
-# Запуск (из backend/deploy/):   docker compose up --build
-# Масштабирование worker:        docker compose up -d --scale runner=3
+# Запуск локально: backend/deploy/vault/run-compose.ps1 up -d --build (секреты из Vault).
+# Масштабирование worker: run-compose.ps1 up -d --scale runner=3
 # Наружу публикуется только web (8080): проксирует API через тот же origin, cookie работает.
 #
-# СЕКРЕТЫ: ни одного значения по умолчанию. Переменные берутся из окружения, которое
-# заполняет Vault (см. arch_docs/security/secrets.md). Для локальной работы — файл .env
-# рядом с этим compose-файлом (создаётся из .env.example, в git не попадает).
+# СЕКРЕТЫ: ни одного значения по умолчанию. POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD приходят
+# из окружения процесса (Vault через run-compose.ps1). См. arch_docs/security/secrets.md.
 
 x-service-defaults: &service-defaults
   restart: unless-stopped
