@@ -33,3 +33,24 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Go build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/bin/
+
+
+# Секреты локального запуска
+.env
+
+deploy/.env
+
+# Локальная рабочая копия/worktree, созданная инструментом .delta (не часть репозитория)
+.delta/
+
+# Файлы окружения: только .env.example коммитится
+.env.*
+!.env.example

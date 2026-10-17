@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Eval — оценка RAG и Knowledge Graph</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<!-- ===== Первая страница ===== -->
+<section id="landing" class="hero">
+  <div class="hero-bg"></div>
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+  <div class="grid-overlay"></div>
+
+  <div class="hero-inner">
+    <span class="eyebrow">14 кейсов · naive RAG vs Knowledge Graph</span>
+    <h1>Сравните RAG и граф знаний
+      <span class="typed" id="typed"></span><span class="caret"></span>
+    </h1>
+    <p class="lede">
+      Воспроизводимые прогоны, машинные метрики и пороги для CI.
+      Naive RAG теряет факты в multi-hop, отрицании, агрегации и времени — граф их находит.
+    </p>
+    <div class="hero-actions">
+      <button class="btn primary" id="cta-open">Открыть приложение</button>
+      <button class="btn ghost" id="theme-toggle">Сменить тему</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="num" data-count="14">0</div><div class="lbl">кейсов в наборе</div></div>
+      <div class="stat"><div class="num" data-count="13">0</div><div class="lbl">графовых операций</div></div>
+      <div class="stat"><div class="num" data-count="2">0</div><div class="lbl">пайплайна на сравнение</div></div>
+      <div class="stat"><div class="num" data-count="12">0</div><div class="lbl">кейсов планируем добавить</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Вход ===== -->
+<section id="login" class="app hidden">
+  <div class="topbar">
+    <div class="brand"><span class="dot"></span> AI Eval</div>
+    <div class="row" style="grid-template-columns:auto;align-items:center">
+      <button class="btn ghost" id="to-landing">На главную</button>
+      <button class="btn icon" id="theme-toggle-2" title="Тема">◐</button>
+    </div>
+  </div>
+
+  <div class="card" style="max-width:440px;margin:40px auto">
+    <h2>Вход</h2>
+    <p class="muted">Вход по почте и паролю. Доступ открывает администратор (белый список).</p>
+
+    <form id="login-form">
+      <label for="email">Почта</label>
+      <input id="email" type="email" placeholder="name@company.ru" autocomplete="username" required>
+      <label for="password" style="margin-top:12px">Пароль</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <div style="margin-top:16px"><button class="btn primary" id="btn-login" type="submit">Войти</button></div>
+    </form>
+  </div>
+</section>
+
+<!-- ===== Приложение ===== -->
+<section id="app" class="app hidden">
+  <div class="topbar">
+    <div class="brand"><span class="dot"></span> AI Eval</div>
+    <nav style="display:flex;gap:4px;flex-wrap:wrap">
+      <button class="btn ghost" data-nav="runs">Прогоны</button>
+      <button class="btn ghost" data-nav="new">Новый прогон</button>
+      <button class="btn ghost" data-nav="users" id="nav-users">Пользователи</button>
+    </nav>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="whoami" class="muted"></span>
+      <button class="btn icon" id="theme-toggle-3" title="Тема">◐</button>
+      <button class="btn ghost" id="btn-logout">Выйти</button>
+    </div>
+  </div>
+
+  <!-- Список прогонов -->
+  <div data-view="runs">
+    <div class="card">
+      <h2>Прогоны</h2>
+      <p class="muted" id="runs-scope"></p>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Набор</th><th>Статус</th><th>Владелец</th><th>Pass rate</th><th>Uplift</th><th>Создан</th></tr>
+          </thead>
+          <tbody id="runs-body"></tbody>
+        </table>
+      </div>
+      <p class="muted hidden" id="runs-empty">Прогонов пока нет. Создайте первый.</p>
+    </div>
+  </div>
+
+  <!-- Новый прогон -->
+  <div data-view="new" class="hidden">
+    <div class="card">
+      <h2>Новый прогон</h2>
+      <div class="row">
+        <div>
+          <label for="suite">Набор</label>
+          <select id="suite"><option value="kg_rag_14">kg_rag_14 (14 кейсов)</option></select>
+        </div>
+        <div>
+          <label for="repeats">Повторы</label>
+          <input id="repeats" type="number" min="1" max="10" value="1">
+        </div>
+        <div>
+          <label for="model">Модель</label>
+          <input id="model" value="qwen2.5:3b">
+        </div>
+        <div>
+          <label for="embed">Эмбеддинги</label>
+          <input id="embed" value="all-minilm">
+        </div>
+      </div>
+      <div style="margin-top:16px;display:flex;gap:8px;align-items:center">
+        <button class="btn primary" id="btn-create">Запустить</button>
+        <span class="muted">Прогон добавится в очередь, воркеры его выполнят.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Детали прогона -->
+  <div data-view="detail" class="hidden">
+    <div class="card">
+      <button class="btn ghost" data-nav="runs">← К списку</button>
+      <h2 style="margin-top:12px">Прогон <span class="mono" id="detail-id"></span></h2>
+      <div class="kpi" id="detail-kpi"></div>
+    </div>
+    <div class="card">
+      <h3>Результаты</h3>
+      <div class="row" style="grid-template-columns:200px 1fr;gap:10px;align-items:center">
+        <div><select id="detail-pipeline">
+          <option value="">Все пайплайны</option>
+          <option value="naive_rag">naive_rag</option>
+          <option value="kg_rag">kg_rag</option>
+        </select></div>
+        <div></div>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Кейс</th><th>Пайплайн</th><th>Повтор</th><th>Fact Recall</th><th>Запрещённые</th><th>Итог</th><th>Задержка</th><th></th></tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Передача данных -->
+  <div data-view="transfer" class="hidden">
+    <div class="card">
+      <button class="btn ghost" data-nav="tenants">← К командам</button>
+      <h2 style="margin-top:12px">Передача данных: <span id="transfer-tenant-name"></span></h2>
+      <h3>Экспорт</h3>
+      <p class="muted">Скачать все прогоны команды и их результаты в JSON. Формат совместим с импортом.</p>
+      <button class="btn primary" id="btn-export-tenant">Скачать экспорт</button>
+
+      <h3 style="margin-top:24px">Импорт</h3>
+      <p class="muted">Загрузить JSON, полученный экспортом. Результаты переносятся как есть,
+      без повторного запуска моделей: id прогонов сохраняются.</p>
+      <input type="file" id="import-file" accept="application/json,.json" style="max-width:420px">
+      <div style="margin-top:12px"><button class="btn primary" id="btn-import">Импортировать</button></div>
+      <pre id="import-report" class="mono hidden" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin-top:12px"></pre>
+    </div>
+  </div>
+
+  <!-- Пользователи -->
+  <div data-view="users" class="hidden">
+    <div class="card">
+      <h2>Пользователи</h2>
+      <p class="muted">Роль <b>admin</b> задаётся переменной окружения <span class="mono">ADMIN_EMAILS</span> сервиса api.</p>
+      <table>
+        <thead><tr><th>Почта</th><th>Команд</th><th>Создан</th></tr></thead>
+        <tbody id="users-body"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<!-- Модальное окно: ответ кейса -->
+<div id="result-modal" class="hidden" style="position:fixed;inset:0;background:rgb(0 0 0 / 55%);z-index:40;display:grid;place-items:center;padding:20px">
+  <div class="card" style="max-width:760px;width:100%;max-height:86vh;overflow:auto;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <h3 id="result-title" style="margin:0"></h3>
+      <button class="btn ghost" id="result-close">Закрыть</button>
+    </div>
+    <h4>Ответ модели</h4>
+    <pre id="result-body" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+    <h4>Результат графа</h4>
+    <pre id="result-graph" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+    <h4>Извлечённые документы</h4>
+    <pre id="result-retrieved" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
+v><select id="detail-pipeline">
+          <option value="">Все пайплайны</option>
+          <option value="naive_rag">naive_rag</option>
+          <option value="kg_rag">kg_rag</option>
+        </select></div>
+        <div></div>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Кейс</th><th>Пайплайн</th><th>Повтор</th><th>Fact Recall</th><th>Запрещённые</th><th>Итог</th><th>Задержка</th><th></th></tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Пользователи -->
+  <div data-view="users" class="hidden">
+    <div class="card">
+      <h2>Пользователи</h2>
+      <p class="muted">Роль <b>admin</b> задаётся переменной окружения <span class="mono">ADMIN_EMAILS</span> сервиса api.</p>
+      <table>
+        <thead><tr><th>Почта</th><th>Роль</th><th>Создан</th></tr></thead>
+        <tbody id="users-body"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<!-- Модальное окно: ответ кейса -->
+<div id="result-modal" class="hidden" style="position:fixed;inset:0;background:rgb(0 0 0 / 55%);z-index:40;display:grid;place-items:center;padding:20px">
+  <div class="card" style="max-width:760px;width:100%;max-height:86vh;overflow:auto;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <h3 id="result-title" style="margin:0"></h3>
+      <button class="btn ghost" id="result-close">Закрыть</button>
+    </div>
+    <h4>Ответ модели</h4>
+    <pre id="result-body" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+    <h4>Результат графа</h4>
+    <pre id="result-graph" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+    <h4>Извлечённые документы</h4>
+    <pre id="result-retrieved" class="mono" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin:0"></pre>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
