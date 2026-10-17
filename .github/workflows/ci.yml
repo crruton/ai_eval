@@ -41,6 +41,9 @@ jobs:
 
   secrets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # gitleaks читает коммиты PR (без этого 403 в приватном репо)
     steps:
       - uses: actions/checkout@v4
         with:
