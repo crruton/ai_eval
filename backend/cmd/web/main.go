@@ -37,7 +37,8 @@ func main() {
 		slog.Error("STATIC_DIR is not a directory", "dir", staticDir, "err", err)
 		os.Exit(1)
 	}
-	fileServer := http.FileServer(http.Dir(staticDir))
+	// no-cache: браузер всегда перепроверяет статику, иначе после обновления видна старая версия интерфейса.
+	fileServer := noCache(http.FileServer(http.Dir(staticDir)))
 
 	mux := http.NewServeMux()
 
