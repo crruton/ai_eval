@@ -292,6 +292,9 @@ function initTour() {
 
 // Курс показываем один раз, после первого входа в приложение.
 function maybeStartTour() {
+  // ?tour=1 — явный запуск курса со страницы документации («Пройти обучение»).
+  const forced = new URLSearchParams(location.search).get('tour') === '1';
+  if (forced) { history.replaceState(null, '', '/'); return openTour(0); }
   if (!localStorage.getItem(TOUR_KEY)) openTour(0);
 }
 
@@ -309,11 +312,6 @@ function initFeatures() {
   $('#tenant').addEventListener('change', fillSuiteSelect);
   $('#suite').addEventListener('change', updateSuiteHint);
   $('#pipelines').addEventListener('change', updateSuiteHint);
-
-  // Ссылка на документацию (GitBook). Адрес задаётся в config.js; без него ссылку прячем.
-  const docs = $('#nav-docs');
-  if (window.AIEVAL_DOCS_URL) docs.href = window.AIEVAL_DOCS_URL;
-  else docs.classList.add('hidden');
 }
 
 window.loadNewRunForm = loadNewRunForm;
@@ -321,3 +319,8 @@ window.loadSuitesView = loadSuitesView;
 window.loadTeamsView = loadTeamsView;
 window.maybeStartTour = maybeStartTour;
 window.initFeatures = initFeatures;
+
+// features.js подключается после app.js, поэтому инициализируем себя сами, когда DOM готов.
+// Раньше app.js вызывал initFeatures до загрузки этого файла, и ни один обработчик не привязывался.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initFeatures);
+else initFeatures();

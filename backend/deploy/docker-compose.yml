@@ -126,6 +126,9 @@ services:
     environment:
       LISTEN_ADDR: ":8080"
       API_URL: http://api:8080
+      DOCS_DIR: /docs
+    volumes:
+      - ../../arch_docs:/docs:ro   # исходники руководства (GitBook-вид в /docs.html)
     depends_on:
       api: {condition: service_started}
     healthcheck:

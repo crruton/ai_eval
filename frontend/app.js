@@ -302,7 +302,6 @@ $('#result-close').addEventListener('click', () => $('#result-modal').classList.
 $('#result-modal').addEventListener('click', e => { if (e.target.id === 'result-modal') $('#result-modal').classList.add('hidden'); });
 
 (async () => {
-  window.initFeatures && window.initFeatures();
   try { state.me = await api('/v1/auth/me'); } catch (_) { state.me = null; }
   show(state.me ? 'runs' : 'landing');
   if (state.me) {
