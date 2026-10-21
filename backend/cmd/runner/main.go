@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -16,6 +18,7 @@ import (
 	"aieval/internal/pipeline"
 	"aieval/internal/runner"
 	"aieval/internal/store"
+	"aieval/internal/suite"
 )
 
 func main() {
@@ -55,7 +58,7 @@ func main() {
 
 func process(ctx context.Context, st *store.Store, suites *clients.SuiteClient, graph *clients.GraphClient, ollama *llm.Client, run *store.Run) {
 	log := slog.With("run_id", run.ID, "suite", run.SuiteID)
-	def, err := suites.GetSuite(ctx, run.SuiteID)
+	def, err := loadSuite(ctx, st, suites, run.SuiteID)
 	if err != nil {
 		log.Error("suite fetch", "err", err)
 		_ = st.FailRun(ctx, run.ID, err.Error())
@@ -73,6 +76,22 @@ func process(ctx context.Context, st *store.Store, suites *clients.SuiteClient, 
 		return
 	}
 	log.Info("run done", "summary", summary)
+}
+
+// loadSuite берёт пользовательский набор из Postgres, встроенный — из suite-сервиса.
+func loadSuite(ctx context.Context, st *store.Store, suites *clients.SuiteClient, id string) (*suite.Suite, error) {
+	if !store.IsCustomSuiteID(id) {
+		return suites.GetSuite(ctx, id)
+	}
+	_, body, err := st.GetCustomSuite(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("custom suite %s: %w", id, err)
+	}
+	var def suite.Suite
+	if err := json.Unmarshal(body, &def); err != nil {
+		return nil, fmt.Errorf("custom suite %s: decode: %w", id, err)
+	}
+	return &def, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) {

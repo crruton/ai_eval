@@ -42,6 +42,23 @@ func (c *SuiteClient) GetSuite(ctx context.Context, id string) (*suite.Suite, er
 	return &s, nil
 }
 
+// SuiteSummary — краткое описание встроенного набора (без кейсов и эталонов).
+type SuiteSummary struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Status    string `json:"status"`
+	CaseCount int    `json:"case_count"`
+}
+
+// ListSuites возвращает встроенные наборы.
+func (c *SuiteClient) ListSuites(ctx context.Context) ([]SuiteSummary, error) {
+	var out []SuiteSummary
+	if err := getJSON(ctx, c.HTTP, c.BaseURL+"/v1/suites", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GraphClient — клиент к сервису графовых операций.
 type GraphClient struct {
 	BaseURL string

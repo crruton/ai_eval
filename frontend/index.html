@@ -70,7 +70,11 @@
     <nav style="display:flex;gap:4px;flex-wrap:wrap">
       <button class="btn ghost" data-nav="runs">Прогоны</button>
       <button class="btn ghost" data-nav="new">Новый прогон</button>
+      <button class="btn ghost" data-nav="suites">Наборы</button>
+      <button class="btn ghost" data-nav="teams">Команды</button>
       <button class="btn ghost" data-nav="users" id="nav-users">Пользователи</button>
+      <a class="btn ghost" id="nav-docs" href="#" target="_blank" rel="noopener">Документация</a>
+      <button class="btn ghost" id="btn-tour" title="Пройти курс заново">Курс</button>
     </nav>
     <div style="display:flex;gap:8px;align-items:center">
       <span id="whoami" class="muted"></span>
@@ -102,8 +106,21 @@
       <h2>Новый прогон</h2>
       <div class="row">
         <div>
+          <label for="tenant">Команда</label>
+          <select id="tenant"></select>
+        </div>
+        <div>
           <label for="suite">Набор</label>
-          <select id="suite"><option value="kg_rag_14">kg_rag_14 (14 кейсов)</option></select>
+          <select id="suite"></select>
+          <span class="muted" id="suite-hint"></span>
+        </div>
+        <div>
+          <label for="pipelines">Пайплайны</label>
+          <select id="pipelines">
+            <option value="both">naive_rag и kg_rag</option>
+            <option value="naive">только naive_rag</option>
+            <option value="kg">только kg_rag</option>
+          </select>
         </div>
         <div>
           <label for="repeats">Повторы</label>
@@ -121,6 +138,95 @@
       <div style="margin-top:16px;display:flex;gap:8px;align-items:center">
         <button class="btn primary" id="btn-create">Запустить</button>
         <span class="muted">Прогон добавится в очередь, воркеры его выполнят.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Наборы кейсов -->
+  <div data-view="suites" class="hidden">
+    <div class="card">
+      <h2>Наборы кейсов</h2>
+      <p class="muted">Встроенный набор доступен всем. Свой набор загружает команда: его видят только участники этой команды.</p>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Набор</th><th>Кейсов</th><th>kg_rag</th><th>Источник</th><th>Автор</th><th>Создан</th><th></th></tr></thead>
+          <tbody id="suites-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Загрузить свой набор</h2>
+      <p class="muted">Файл в формате YAML или JSON: список кейсов с документами и эталонными фактами.
+      Начните с шаблона. Каждый кейс проверяется при загрузке; ошибки покажем списком.</p>
+      <div class="row">
+        <div>
+          <label for="suite-tenant">Команда</label>
+          <select id="suite-tenant"></select>
+        </div>
+        <div>
+          <label for="suite-name">Название набора</label>
+          <input id="suite-name" placeholder="Например: регламенты склада, 30 вопросов">
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <label for="suite-file">Файл (.yaml, .yml, .json)</label>
+        <input type="file" id="suite-file" accept=".yaml,.yml,.json,application/json,text/yaml">
+      </div>
+      <div style="margin-top:12px">
+        <label for="suite-content">Или вставьте содержимое</label>
+        <textarea id="suite-content" rows="14" class="mono" style="width:100%;box-sizing:border-box" placeholder="cases:&#10;  - id: case_01&#10;    number: 1&#10;    ..."></textarea>
+      </div>
+      <pre id="suite-problems" class="mono hidden" style="white-space:pre-wrap;background:var(--bg-sunken);padding:12px;border-radius:10px;margin-top:12px"></pre>
+      <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <a class="btn ghost" href="/v1/suite-template" download="suite-template.yaml">Скачать шаблон</a>
+        <button class="btn primary" id="btn-suite-upload">Загрузить набор</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Команды -->
+  <div data-view="teams" class="hidden">
+    <div class="card">
+      <h2>Команды</h2>
+      <p class="muted">Прогоны и свои наборы принадлежат команде. Чтобы запускать прогоны, нужна хотя бы одна команда:
+      создайте её или попросите администратора добавить вас.</p>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Команда</th><th>Ваша роль</th><th>Участников</th><th></th></tr></thead>
+          <tbody id="teams-body"></tbody>
+        </table>
+      </div>
+      <p class="muted hidden" id="teams-empty">Вы пока не состоите ни в одной команде.</p>
+      <div class="row" style="margin-top:16px">
+        <div>
+          <label for="team-name">Новая команда</label>
+          <input id="team-name" placeholder="Например: отдел качества">
+        </div>
+        <div style="display:flex;align-items:flex-end">
+          <button class="btn primary" id="btn-team-create">Создать команду</button>
+        </div>
+      </div>
+    </div>
+    <div class="card hidden" id="team-card">
+      <h3 id="team-title"></h3>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Почта</th><th>Роль</th><th></th></tr></thead>
+          <tbody id="members-body"></tbody>
+        </table>
+      </div>
+      <div class="row" style="margin-top:16px" id="member-form">
+        <div>
+          <label for="member-email">Почта участника</label>
+          <input id="member-email" type="email" placeholder="name@company.ru">
+        </div>
+        <div>
+          <label for="member-role">Роль</label>
+          <select id="member-role"><option value="user">участник</option><option value="admin">админ команды</option></select>
+        </div>
+        <div style="display:flex;align-items:flex-end">
+          <button class="btn primary" id="btn-member-add">Добавить</button>
+        </div>
       </div>
     </div>
   </div>
@@ -202,6 +308,24 @@
   </div>
 </div>
 
+<!-- Онбординг: курс при первом входе и по кнопке «Курс» -->
+<div id="tour" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title" style="position:fixed;inset:0;background:rgb(0 0 0 / 60%);z-index:50;display:grid;place-items:center;padding:20px">
+  <div class="card" style="max-width:580px;width:100%;margin:0;max-height:88vh;overflow:auto">
+    <div class="muted" id="tour-progress"></div>
+    <h2 id="tour-title" style="margin:8px 0 12px"></h2>
+    <div id="tour-body" style="line-height:1.55"></div>
+    <div style="margin-top:18px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <button class="btn ghost" id="tour-skip">Пропустить курс</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn ghost" id="tour-prev">Назад</button>
+        <button class="btn primary" id="tour-next">Далее</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/config.js"></script>
 <script src="/app.js"></script>
+<script src="/features.js"></script>
 </body>
 </html>

@@ -62,6 +62,10 @@ func (s *Server) Routes() http.Handler {
 	// Защищённая часть: тот же путь, что получил запрос.
 	sec := http.NewServeMux()
 	sec.HandleFunc("GET /v1/auth/me", s.me)
+	sec.HandleFunc("GET /v1/suites", s.listSuites)
+	sec.HandleFunc("POST /v1/suites", s.createSuite)
+	sec.HandleFunc("DELETE /v1/suites/{id}", s.deleteSuite)
+	sec.HandleFunc("GET /v1/suite-template", s.suiteTemplate)
 	sec.HandleFunc("GET /v1/runs", s.listRuns)
 	sec.HandleFunc("POST /v1/runs", s.createRun)
 	sec.HandleFunc("GET /v1/runs/{id}", s.getRun)
@@ -576,18 +580,28 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		req.Seed = s.DefaultSeed
 	}
 
-	suiteDef, err := s.Suites.GetSuite(r.Context(), req.SuiteID)
-	if errors.Is(err, clients.ErrNotFound) {
+	suiteDef, err := s.resolveSuite(r.Context(), req.SuiteID, req.TenantID)
+	switch {
+	case errors.Is(err, errSuiteNotFound):
 		httpx.WriteProblem(w, http.StatusNotFound, "suite not found", req.SuiteID)
 		return
-	}
-	if err != nil {
+	case errors.Is(err, errSuiteOtherTeam):
+		httpx.WriteProblem(w, http.StatusForbidden, "forbidden", "набор принадлежит другой команде")
+		return
+	case err != nil:
 		httpx.WriteProblem(w, http.StatusBadGateway, "suite service unavailable", err.Error())
 		return
 	}
 	for _, n := range req.CaseNumbers {
 		if _, ok := suiteDef.Case(n); !ok {
 			httpx.WriteProblem(w, http.StatusBadRequest, "validation", fmt.Sprintf("case %d not in suite", n))
+			return
+		}
+	}
+	if contains(req.Pipelines, pipeline.KG) {
+		if missing := suiteDef.KGMissing(req.CaseNumbers); len(missing) > 0 {
+			httpx.WriteProblem(w, http.StatusBadRequest, "validation", fmt.Sprintf(
+				"у кейсов %v нет kg_operation: для kg_rag её нужно задать в наборе, либо запустите только naive_rag", missing))
 			return
 		}
 	}

@@ -47,6 +47,17 @@ func main() {
 	mux.HandleFunc("/healthz", proxy.ServeHTTP)
 	mux.Handle("/app.css", fileServer)
 	mux.Handle("/app.js", fileServer)
+	mux.Handle("/features.js", fileServer)
+	mux.Handle("/config.js", fileServer)
+
+	// Документация (GitBook-исходники из arch_docs): статический HTML/Markdown, если каталог задан.
+	if docsDir := config.Env("DOCS_DIR", ""); docsDir != "" {
+		if info, err := os.Stat(docsDir); err != nil || !info.IsDir() {
+			slog.Error("DOCS_DIR is not a directory", "dir", docsDir, "err", err)
+			os.Exit(1)
+		}
+		mux.Handle("/docs/", http.StripPrefix("/docs/", noCache(http.FileServer(http.Dir(docsDir)))))
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// SPA: всё, что похоже на маршрут, а не на файл, отдаём как index.html.
 		if r.URL.Path != "/" && !strings.Contains(r.URL.Path, ".") {

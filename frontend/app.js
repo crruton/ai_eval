@@ -33,6 +33,9 @@ function show(name) {
     $$('[data-nav]').forEach(b => b.classList.toggle('accent', b.dataset.nav === name));
     if (name === 'runs') loadRuns();
     if (name === 'users') loadUsers();
+    if (name === 'new') window.loadNewRunForm && window.loadNewRunForm();
+    if (name === 'suites') window.loadSuitesView && window.loadSuitesView();
+    if (name === 'teams') window.loadTeamsView && window.loadTeamsView();
   }
 }
 
@@ -60,7 +63,11 @@ async function api(path, opts = {}) {
   }
   let data = null;
   try { data = await res.json(); } catch (_) { /* пустой ответ */ }
-  if (!res.ok) throw new Error((data && (data.detail || data.title)) || res.statusText);
+  if (!res.ok) {
+    const err = new Error((data && (data.detail || data.title)) || res.statusText);
+    if (data && Array.isArray(data.problems)) err.problems = data.problems;
+    throw err;
+  }
   return data;
 }
 
@@ -125,6 +132,7 @@ function initLogin() {
       $('#whoami').textContent = `${state.me.email} · ${state.me.role}`;
       toast(`Вход выполнен: ${state.me.role}`, 'ok');
       show('runs');
+      window.maybeStartTour && window.maybeStartTour();
     } catch (e) { toast(e.message, 'bad'); }
     finally { $('#btn-login').disabled = false; }
   });
@@ -260,12 +268,19 @@ async function loadUsers() {
 }
 
 async function createRun() {
+  const pipelinesChoice = $('#pipelines').value;
+  const pipelines = pipelinesChoice === 'naive' ? ['naive_rag']
+    : pipelinesChoice === 'kg' ? ['kg_rag'] : ['naive_rag', 'kg_rag'];
   const body = {
+    tenant_id: $('#tenant').value,
     suite_id: $('#suite').value,
+    pipelines,
     repeats: +$('#repeats').value || 1,
     model: $('#model').value,
     embed_model: $('#embed').value,
   };
+  if (!body.tenant_id) return toast('Сначала создайте команду (раздел «Команды»)', 'bad');
+  if (!body.suite_id) return toast('Выберите набор', 'bad');
   $('#btn-create').disabled = true;
   try {
     const res = await api('/v1/runs', { method: 'POST', body: JSON.stringify(body) });
@@ -287,8 +302,11 @@ $('#result-close').addEventListener('click', () => $('#result-modal').classList.
 $('#result-modal').addEventListener('click', e => { if (e.target.id === 'result-modal') $('#result-modal').classList.add('hidden'); });
 
 (async () => {
+  window.initFeatures && window.initFeatures();
   try { state.me = await api('/v1/auth/me'); } catch (_) { state.me = null; }
   show(state.me ? 'runs' : 'landing');
-  if (state.me) $('#whoami').textContent = `${state.me.email} · ${state.me.role}`;
-  else $('#whoami').textContent = '';
+  if (state.me) {
+    $('#whoami').textContent = `${state.me.email} · ${state.me.role}`;
+    window.maybeStartTour && window.maybeStartTour();
+  } else $('#whoami').textContent = '';
 })();

@@ -100,3 +100,18 @@ CREATE TABLE IF NOT EXISTS allowed_emails (
     note       TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Пользовательские наборы кейсов. Видны членам команды; id начинается с 'c-', чтобы не путать с встроенными.
+-- body — нормализованный JSON набора (формат suite.Suite), его читает runner.
+CREATE TABLE IF NOT EXISTS custom_suites (
+    id          TEXT PRIMARY KEY,
+    tenant_id   UUID NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    owner_email TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    cases_count INT NOT NULL,
+    kg_cases    INT NOT NULL DEFAULT 0,
+    body        JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS custom_suites_tenant ON custom_suites (tenant_id, created_at DESC);
