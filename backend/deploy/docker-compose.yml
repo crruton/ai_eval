@@ -1,0 +1,163 @@
+# AI Eval — локальный стек.
+# Запуск локально: backend/deploy/vault/run-compose.ps1 up -d --build (секреты из Vault).
+# Масштабирование worker: run-compose.ps1 up -d --scale runner=3
+# Наружу публикуется только web (8080): проксирует API через тот же origin, cookie работает.
+#
+# СЕКРЕТЫ: ни одного значения по умолчанию. POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD приходят
+# из окружения процесса (Vault через run-compose.ps1). См. arch_docs/security/secrets.md.
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks: [backend]
+
+x-build: &build
+  context: ../..
+  dockerfile: backend/deploy/Dockerfile
+
+services:
+  postgres:
+    <<: *service-defaults
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: aieval
+      POSTGRES_USER: aieval
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD (Vault / .env)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aieval -d aieval"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    <<: *service-defaults
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    # GPU (NVIDIA): раскомментировать блок ниже; без него работает на CPU (медленно).
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  model-init:
+    <<: *service-defaults
+    restart: "no"
+    image: ollama/ollama:latest
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      EMBED_MODEL: ${EMBED_MODEL:-all-minilm}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        until ollama list >/dev/null 2>&1; do sleep 2; done;
+        ollama pull "$$LLM_MODEL" && ollama pull "$$EMBED_MODEL"
+
+  suite:
+    <<: *service-defaults
+    build:
+      <<: *build
+      args: {SERVICE: suite}
+    image: aieval/suite:latest
+    environment:
+      LISTEN_ADDR: ":8081"
+      SUITES_DIR: /suites
+    volumes:
+      - ../../ai/suites:/suites:ro
+    healthcheck:
+      test: ["CMD", "/service", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  graph:
+    <<: *service-defaults
+    build:
+      <<: *build
+      args: {SERVICE: graph}
+    image: aieval/graph:latest
+    environment:
+      LISTEN_ADDR: ":8082"
+    healthcheck:
+      test: ["CMD", "/service", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *service-defaults
+    build:
+      <<: *build
+      args: {SERVICE: api}
+    image: aieval/api:latest
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: postgres://aieval:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}@postgres:5432/aieval?sslmode=disable
+      SUITE_URL: http://suite:8081
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?задайте ADMIN_EMAIL (Vault / .env)}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-${ADMIN_EMAIL:?задайте ADMIN_EMAIL}}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?задайте ADMIN_PASSWORD (Vault / .env)}
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      EMBED_MODEL: ${EMBED_MODEL:-all-minilm}
+    depends_on:
+      postgres: {condition: service_healthy}
+      suite: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/service", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    <<: *service-defaults
+    build:
+      <<: *build
+      args: {SERVICE: web}
+    image: aieval/web:latest
+    ports:
+      - "8080:8080"   # единственная публикуемая служба: проксирует API через тот же origin
+    environment:
+      LISTEN_ADDR: ":8080"
+      API_URL: http://api:8080
+      DOCS_DIR: /docs
+    volumes:
+      - ../../arch_docs:/docs:ro   # исходники руководства (GitBook-вид в /docs.html)
+    depends_on:
+      api: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "/service", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  runner:
+    <<: *service-defaults
+    build:
+      <<: *build
+      args: {SERVICE: runner}
+    image: aieval/runner:latest
+    environment:
+      DATABASE_URL: postgres://aieval:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD}@postgres:5432/aieval?sslmode=disable
+      SUITE_URL: http://suite:8081
+      GRAPH_URL: http://graph:8082
+      OLLAMA_URL: http://ollama:11434
+      POLL_INTERVAL: 2s
+    depends_on:
+      postgres: {condition: service_healthy}
+      suite: {condition: service_healthy}
+      graph: {condition: service_healthy}
+      model-init: {condition: service_completed_successfully}
+
+networks:
+  backend: {}
+
+volumes:
+  pgdata: {}
+  ollama: {}

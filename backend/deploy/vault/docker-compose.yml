@@ -1,0 +1,27 @@
+﻿# HashiCorp Vault РґР»СЏ Р»РѕРєР°Р»СЊРЅРѕР№ СЂР°Р·СЂР°Р±РѕС‚РєРё (СЃРµСЂРІРµСЂ, С„Р°Р№Р»РѕРІРѕРµ С…СЂР°РЅРёР»РёС‰Рµ).
+# Р—Р°РїСѓСЃРє:  docker compose -f backend/deploy/vault/docker-compose.yml up -d
+# РџРµСЂРІРёС‡РЅР°СЏ РЅР°СЃС‚СЂРѕР№РєР°: backend/deploy/vault/bootstrap.ps1 (РѕРґРёРЅ СЂР°Р·)
+#
+# РўРѕР»СЊРєРѕ РґР»СЏ Р»РѕРєР°Р»СЊРЅРѕР№ СЂР°Р·СЂР°Р±РѕС‚РєРё: TLS РІС‹РєР»СЋС‡РµРЅ, СЃР»СѓС€Р°РµС‚ С‚РѕР»СЊРєРѕ 127.0.0.1.
+# Р”Р»СЏ dev/stage/prod Vault СЂР°Р·РІРѕСЂР°С‡РёРІР°РµС‚ РїР»Р°С‚С„РѕСЂРјР° (TLS, auto-unseal, HA) вЂ” СЃРј. arch_docs/security/secrets.md.
+
+services:
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: aieval-vault
+    restart: unless-stopped
+    command: server -config=/etc/aieval-vault/vault.hcl
+    cap_add: [IPC_LOCK]
+    ports:
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - ./vault.hcl:/etc/aieval-vault/vault.hcl:ro
+      - vault-data:/vault/file
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  vault-data: {}

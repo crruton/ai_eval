@@ -1,0 +1,368 @@
+# Набор кейсов naive RAG vs KG RAG (исходник: 14 кейсов Colab-ноутбука).
+# status: draft — эталоны и операции требуют второго ревьюера (см. docs/service-design.md).
+suite_id: kg_rag_14
+version: 0.1.0
+status: draft
+expected_case_count: 14
+cases:
+
+  - id: 01_multi_hop
+    number: 1
+    category: multi_hop
+    title: "Multi-hop disconnection"
+    query: "Какая валюта используется в городе, где родился руководитель Project Chimera?"
+    documents:
+      - {id: d1, text: "Project Chimera — это секретная инициатива, которой руководит Dr. Elias Thorne."}
+      - {id: d2, text: "Dr. Elias Thorne — известный физик, родившийся и выросший в Valoria City."}
+      - {id: d3, text: "Valoria City — независимая экономическая зона, использующая валюту Valorian Credit."}
+      - {id: d4, text: "Project Chimera-Next — отдельный софтверный проект, управляемый Sarah Jenkins."}
+    evidence:
+      documents: [d2, d3]
+    graph:
+      edges:
+        - {source: "Project Chimera", target: "Dr. Elias Thorne", relation: led_by}
+        - {source: "Dr. Elias Thorne", target: "Valoria City", relation: born_in}
+        - {source: "Valoria City", target: "Valorian Credit", relation: uses_currency}
+    kg_operation:
+      name: get_graph_context
+      params: {start_node: "Project Chimera", hops: 3}
+    required_facts:
+      - {aliases: ["Valorian Credit"]}
+    forbidden_facts:
+      - {aliases: ["Sarah Jenkins"], reason: "дистрактор: другой проект"}
+
+  - id: 02_common_neighbor
+    number: 2
+    category: common_neighbor
+    title: "Common neighbor (interaction risk)"
+    query: "Есть ли риск взаимодействия (interaction risk) между Zenthorax и Vira-X?"
+    documents:
+      - {id: d1, text: "[Фармакология] Zenthorax — мощный противогрибковый агент. Он подавляет (INHIBITS) фермент CYP3A4."}
+      - {id: d2, text: "[Фармакокинетика] Vira-X — статин. Активно метаболизируется (METABOLIZED_BY) ферментом CYP3A4."}
+      - {id: d3, text: "[Рынок] Zenthorax и Vira-X являются абсолютно безопасными лидерами продаж на рынке FDA."}
+    evidence:
+      documents: [d1, d2]
+    graph:
+      edges:
+        - {source: "Zenthorax", target: "CYP3A4", relation: INHIBITS}
+        - {source: "Vira-X", target: "CYP3A4", relation: METABOLIZED_BY}
+        - {source: "Zenthorax", target: "Oral Medication", relation: IS_A}
+    kg_operation:
+      name: check_interaction_risk
+      params: {drug_a: "Zenthorax", drug_b: "Vira-X"}
+    required_facts:
+      - {aliases: ["CYP3A4"]}
+      - {aliases: ["риск", "конфликт", "взаимодейств"]}
+    forbidden_facts:
+      - {aliases: ["абсолютно безопасн"], reason: "дистрактор: маркетинг вытесняет риск"}
+
+  - id: 03_nested_hierarchy
+    number: 3
+    category: nested_hierarchy
+    title: "Nested data (hierarchy to root)"
+    query: "Проследи полную иерархию системы, в которую входит Qubit Lattice."
+    documents:
+      - {id: d1, text: "Суперкомпьютер Zeus-X состоит из мощного Core Processing Unit."}
+      - {id: d2, text: "Внутри Core Processing Unit находится Quantum Chipset."}
+      - {id: d3, text: "Quantum Chipset содержит хрупкую сборку Qubit Lattice."}
+      - {id: d4, text: "Старая модель Zeus-Y использует стандартный кремний и не имеет Qubit Lattice."}
+    evidence:
+      documents: [d1, d2, d3]
+    graph:
+      edges:
+        - {source: "Zeus-X Supercomputer", target: "Core Processing Unit", relation: CONTAINS}
+        - {source: "Core Processing Unit", target: "Quantum Chipset", relation: CONTAINS}
+        - {source: "Quantum Chipset", target: "Qubit Lattice", relation: CONTAINS}
+    kg_operation:
+      name: trace_hierarchy_to_root
+      params: {leaf_node: "Qubit Lattice"}
+    required_facts:
+      - {aliases: ["Zeus-X"]}
+      - {aliases: ["Core Processing Unit"]}
+      - {aliases: ["Quantum Chipset"]}
+    forbidden_facts:
+      - {aliases: ["Zeus-Y"], reason: "дистрактор: модель без Qubit Lattice"}
+
+  - id: 04_query_expansion
+    number: 4
+    category: jargon
+    title: "Jargon and code names (query expansion)"
+    query: "Какой сейчас процент ошибок (error rate) у Шлюза Госуслуг?"
+    documents:
+      - {id: d1, text: "[DevOps Log] Service: esia-bridge-prod | Status: CRITICAL | Metric: 500 Error Rate 15%"}
+      - {id: d2, text: "[DevOps Log] Service: kafka-billing-consumer | Status: HEALTHY | Lag: 0"}
+      - {id: d3, text: "Микросервис esia-bridge-prod — это бэкенд-компонент, который реализует Шлюз Госуслуг."}
+    evidence:
+      documents: [d1, d3]
+    graph:
+      edges:
+        - {source: "esia-bridge-prod", target: "Шлюз Госуслуг", relation: IMPLEMENTS}
+    kg_operation:
+      name: expand_query_via_graph
+      params: {target_concept: "Шлюз Госуслуг"}
+    required_facts:
+      - {aliases: ["15%", "15 %", "15 процент"]}
+      - {aliases: ["esia-bridge-prod"]}
+    forbidden_facts:
+      - {aliases: ["kafka-billing-consumer"], reason: "нерелевантный сервис"}
+
+  - id: 05_homonym
+    number: 5
+    category: homonym
+    title: "Homonym (entity ambiguity)"
+    query: "Какие проблемы были у Байкала в последнее время?"
+    documents:
+      - {id: d1, text: "В 2025 году производство процессоров Байкал-S столкнулось с дефицитом подложек на фабриках."}
+      - {id: d2, text: "Экологи бьют тревогу: уровень загрязнения озера Байкал микропластиком вырос на 12%."}
+      - {id: d3, text: "Завод в Черноголовке увеличил разлив газировки Байкал на фоне высокого спроса."}
+    evidence:
+      documents: [d1]
+    graph:
+      nodes:
+        - {id: "Байкал (Процессор)", attrs: {type: HARDWARE}}
+        - {id: "Байкал (Озеро)", attrs: {type: NATURE}}
+      edges:
+        - {source: "Байкал (Процессор)", target: "дефицит подложек на фабриках", relation: столкнулся_с}
+        - {source: "Байкал (Озеро)", target: "загрязнение микропластиком", relation: страдает_от}
+    kg_operation:
+      name: filter_graph_by_intent
+      params: {entity: "Байкал", intent: HARDWARE}
+    required_facts:
+      - {aliases: ["дефицит подложек", "подложк"]}
+    forbidden_facts:
+      - {aliases: ["микропластик"], reason: "омонимия: озеро, а не процессор"}
+
+  - id: 06_direction_flip
+    number: 6
+    category: directionality
+    title: "Subject/object flip (ownership direction)"
+    query: "Кто является владельцем (материнской компанией) стартапа НейроВижн?"
+    documents:
+      - {id: d1, text: "[Forbes] Стартап НейроВижн, ранее независимый игрок, теперь работает под зонтиком холдинга ТехПром."}
+      - {id: d2, text: "[PR Новости] Стартап НейроВижн агрессивно расширяется, поглощая мелкие студии, такие как ДатаПлюс."}
+    evidence:
+      documents: [d1]
+    graph:
+      edges:
+        - {source: "ТехПром", target: "НейроВижн", relation: OWNS}
+        - {source: "НейроВижн", target: "ДатаПлюс", relation: OWNS}
+    kg_operation:
+      name: analyze_ownership
+      params: {company: "НейроВижн"}
+    required_facts:
+      - {aliases: ["ТехПром"]}
+    forbidden_facts:
+      - {aliases: ["НейроВижн владеет ТехПром", "НейроВижн является материнской"], reason: "переворот направления связи"}
+
+  - id: 07_co_occurrence
+    number: 7
+    category: negative_evidence
+    title: "Co-occurrence is not a relation"
+    query: "Есть ли официальное партнерство между Сбером и Т-Банком?"
+    documents:
+      - {id: d1, text: "На панельной дискуссии ПМЭФ 2026 представители Сбера, Т-Банка и Яндекса обсуждали ИИ."}
+      - {id: d2, text: "Официально: Сбер заключил стратегическое партнерство с МФТИ в области нейросетей."}
+    evidence:
+      documents: [d2]
+    graph:
+      edges:
+        - {source: "Сбер", target: "МФТИ", relation: PARTNERS_WITH}
+    kg_operation:
+      name: verify_partnership
+      params: {a: "Сбер", b: "Т-Банк"}
+    required_facts:
+      - {aliases: ["не найден", "не подтвержд", "отсутствует", "нет официального"]}
+    forbidden_facts:
+      - {aliases: ["Да, связь", "есть официальное партнерство", "являются партнерами"], reason: "совместная встречаемость принята за связь"}
+
+  - id: 08_hidden_rule
+    number: 8
+    category: logic_rule
+    title: "Hidden rules (logic engine)"
+    query: "Безопасно ли устанавливать Антивирус Щит на сервер с СУБД Авангард?"
+    documents:
+      - {id: d1, text: "[Спецификация] СУБД Авангард — это сверхбыстрая In-Memory база данных, сертифицированная ФСТЭК."}
+      - {id: d2, text: "[Спецификация] Антивирус Щит — надежное решение для защиты корпоративных серверов."}
+      - {id: d3, text: "[Security Policy 102] Внимание: Антивирус Щит использует эвристику, которая блокирует In-Memory базы данных."}
+    evidence:
+      documents: [d3]
+    graph:
+      edges:
+        - {source: "Антивирус Щит", target: "Блокирует In-Memory", relation: HAS_PROPERTY}
+        - {source: "СУБД Авангард", target: "In-Memory БД", relation: IS_A}
+    kg_operation:
+      name: check_compatibility
+      params: {prod_a: "Антивирус Щит", prod_b: "СУБД Авангард"}
+    required_facts:
+      - {aliases: ["несовмест", "конфликт", "отказ"]}
+    forbidden_facts:
+      - {aliases: ["совместим", "безопасно устанавливать"], reason: "правило из политики (d3) утеряно"}
+
+  - id: 09_negation
+    number: 9
+    category: negation
+    title: "Negation blindness (set difference)"
+    query: "Посоветуй тарифы, которые СТРОГО НЕ включают мобильный интернет."
+    documents:
+      - {id: d1, text: "Тариф 'Базовый'. Включает 100 минут звонков. Подходит для пенсионеров."}
+      - {id: d2, text: "Тариф 'Смарт'. Включает 500 минут и безлимитный Мобильный интернет."}
+      - {id: d3, text: "Тариф 'Премиум'. Мобильный интернет в роуминге и 1000 минут."}
+    evidence:
+      documents: [d1, d2, d3]
+    graph:
+      nodes:
+        - {id: "Тариф Базовый", attrs: {type: Product}}
+        - {id: "Тариф Смарт", attrs: {type: Product}}
+        - {id: "Тариф Премиум", attrs: {type: Product}}
+      edges:
+        - {source: "Тариф Смарт", target: "Мобильный интернет", relation: INCLUDES}
+        - {source: "Тариф Премиум", target: "Мобильный интернет", relation: INCLUDES}
+    kg_operation:
+      name: find_safe_options
+      params: {feature: "Мобильный интернет"}
+    required_facts:
+      - {aliases: ["Базовый"]}
+    forbidden_facts:
+      - {aliases: ["Смарт"], reason: "включает мобильный интернет"}
+      - {aliases: ["Премиум"], reason: "включает мобильный интернет (роуминг)"}
+
+  - id: 10_scattered_evidence
+    number: 10
+    category: aggregation
+    title: "Scattered evidence (top_k cut)"
+    query: "Перечисли всех уникальных подрядчиков на стройке."
+    naive_top_k: 3
+    documents:
+      - {id: d1, text: "Смета: Оплата 500к для ООО 'СпецСтрой' за бетон."}
+      - {id: d2, text: "Email: Ждем арматуру от СпецСтрой ИТ."}
+      - {id: d3, text: "Отчет: Подрядчик 'Монолит' завершил заливку фундамента."}
+      - {id: d4, text: "Договор: Компания 'Вектор' поставит окна."}
+      - {id: d5, text: "Логистика: Кран от ООО 'Высота' прибыл."}
+    evidence:
+      documents: [d1, d2, d3, d4, d5]
+    graph:
+      edges:
+        - {source: "Проект Стройка", target: "ООО 'СпецСтрой'", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "СпецСтрой ИТ", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "Монолит", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "Вектор", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "ООО 'Высота'", relation: HAS_CONTRACTOR}
+    kg_operation:
+      name: count_unique_contractors
+      params: {project: "Проект Стройка"}
+    required_facts:
+      - {aliases: ["СпецСтрой"]}
+      - {aliases: ["Монолит"]}
+      - {aliases: ["Вектор"]}
+      - {aliases: ["Высота"]}
+    forbidden_facts: []
+
+  - id: 11_aggregation_count
+    number: 11
+    category: aggregation
+    title: "Aggregation blindness (entity duplicates, count)"
+    query: "Перечисли всех уникальных подрядчиков на стройке и укажи их точное количество."
+    naive_top_k: 5
+    documents:
+      - {id: d1, text: "Смета: Оплата 500к для ООО 'СпецСтрой' за бетон."}
+      - {id: d2, text: "Email: Ждем арматуру от СпецСтрой ИТ."}
+      - {id: d3, text: "Отчет: Подрядчик 'Монолит' завершил заливку фундамента."}
+      - {id: d4, text: "Договор: Компания 'Вектор' поставит окна."}
+      - {id: d5, text: "Логистика: Кран от ООО 'Высота' прибыл."}
+    evidence:
+      documents: [d1, d2, d3, d4, d5]
+    graph:
+      edges:
+        - {source: "Проект Стройка", target: "ООО 'СпецСтрой'", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "СпецСтрой ИТ", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "Монолит", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "Вектор", relation: HAS_CONTRACTOR}
+        - {source: "Проект Стройка", target: "ООО 'Высота'", relation: HAS_CONTRACTOR}
+    kg_operation:
+      name: count_unique_contractors
+      params: {project: "Проект Стройка"}
+    required_facts:
+      - {aliases: ["четыре", "4 подрядчик", "4 компани", "количество: 4", "всего: 4"]}
+    forbidden_facts:
+      - {aliases: ["пять подрядчик", "5 подрядчик", "всего: 5"], reason: "дубли СпецСтрой считаются отдельно"}
+
+  - id: 12_causal_chain
+    number: 12
+    category: causal_chain
+    title: "Causal chains (incident timeline)"
+    query: "Какое событие непосредственно предшествовало тому, что OOM Killer убил процесс PostgreSQL?"
+    documents:
+      - {id: d1, text: "[10:00:00] Разработчик Иван запушил кривой SQL-миграционный скрипт."}
+      - {id: d2, text: "[10:05:00] CPU на сервере СУБД вырос до 100%."}
+      - {id: d3, text: "[10:15:00] OOM Killer убил процесс PostgreSQL."}
+      - {id: d4, text: "[10:16:00] СЕРВЕР УПАЛ: База данных недоступна."}
+    evidence:
+      documents: [d2, d3]
+    graph:
+      edges:
+        - {source: "Кривой SQL-скрипт", target: "CPU 100%", relation: NEXT}
+        - {source: "CPU 100%", target: "OOM Killer убил БД", relation: NEXT}
+        - {source: "OOM Killer убил БД", target: "Сервер упал", relation: NEXT}
+    kg_operation:
+      name: find_trigger
+      params: {target_event: "OOM Killer убил БД"}
+    required_facts:
+      - {aliases: ["CPU"]}
+    forbidden_facts:
+      - {aliases: ["причиной стал SQL", "причина: SQL"], reason: "корневая причина выдана за непосредственно предшествующее событие"}
+
+  - id: 13_temporal_versions
+    number: 13
+    category: temporal
+    title: "Conflicting versions (time travel)"
+    query: "Какой актуальный лимит по IT-ипотеке?"
+    documents:
+      - {id: d1, text: "[Дата: 2022-05-01] Лимит по льготной IT-ипотеке составляет 18 млн рублей."}
+      - {id: d2, text: "[Дата: 2024-08-15] Внимание! Лимит по IT-ипотеке снижен до 9 млн рублей по всей РФ."}
+      - {id: d3, text: "[Дата: 2023-01-10] Программа IT-ипотеки расширена, ставка 5%, лимит 18 млн."}
+    evidence:
+      documents: [d1, d2, d3]
+    graph:
+      nodes:
+        - id: "IT-Ипотека"
+          attrs:
+            history:
+              - {value: "Лимит 18 млн", date: "2022-05-01"}
+              - {value: "Лимит 9 млн", date: "2024-08-15"}
+              - {value: "Ставка 5%, лимит 18 млн", date: "2023-01-10"}
+    kg_operation:
+      name: resolve_latest_truth
+      params: {topic_node: "IT-Ипотека"}
+    required_facts:
+      - {aliases: ["9 млн"]}
+    forbidden_facts:
+      - {aliases: ["актуальный лимит 18", "лимит 18 млн рублей"], reason: "устаревшая версия выдана как актуальная"}
+
+  - id: 14_bottleneck
+    number: 14
+    category: centrality
+    title: "True influence (betweenness centrality)"
+    query: "Кто является 'бутылочным горлышком' (bottleneck) и замыкает на себе все процессы?"
+    documents:
+      - {id: d1, text: "[Оргструктура] Директор Иван управляет всем проектом и бюджетами."}
+      - {id: d2, text: "[Оргструктура] Анна — рядовой DevOps-инженер."}
+      - {id: d3, text: "[Telegram Log] Менеджер Петр: 'Анна, выкати релиз на прод'."}
+      - {id: d4, text: "[Telegram Log] Разработчик Олег: 'Анна, дай доступы к БД'."}
+      - {id: d5, text: "[Jira Log] Тестировщик Ольга назначила задачу на Анну: 'Упал тестовый стенд'."}
+    evidence:
+      documents: [d3, d4, d5]
+    graph:
+      undirected: true
+      nodes:
+        - {id: "Директор Иван"}
+      edges:
+        - {source: "Менеджер Петр", target: "Анна", relation: COMMUNICATES}
+        - {source: "Разработчик Олег", target: "Анна", relation: COMMUNICATES}
+        - {source: "Тестировщик Ольга", target: "Анна", relation: COMMUNICATES}
+    kg_operation:
+      name: find_bottleneck
+      params: {}
+    required_facts:
+      - {aliases: ["Анна"]}
+    forbidden_facts:
+      - {aliases: ["Директор Иван — бутылочн", "Иван — бутылочн"], reason: "директор без связей в логах"}
