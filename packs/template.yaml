@@ -1,0 +1,72 @@
+# Шаблон доменного пакета AI Eval.
+# Заполните и загрузите в разделе «Пакеты». Проверка покажет ошибки с путём до поля.
+
+id: my-domain                 # латиница, уникален среди ваших пакетов
+name: Мой домен
+domain: Отрасль
+language: ru
+description: Что проверяет этот пакет.
+
+ontology:
+  entity_types:               # необязательно, но помогает читать граф
+    Product: {label: Продукт}
+    Company: {label: Компания}
+  relations:                  # каждая связь, которая встречается в графе и генераторах
+    MADE_BY:
+      label: производитель
+      domain: Product         # тип субъекта по умолчанию
+      range: Company          # тип объекта по умолчанию
+      text: "Изделие «{s}» выпускает компания {o}."   # шаблон документа, если у ребра нет своего текста
+    LOCATED_IN: {label: расположен в, domain: Company, text: "Компания {s} находится в городе {o}."}
+    INCLUDES: {label: включает, domain: Product}
+
+graph:
+  nodes:                      # перечисляйте только узлы с синонимами, особым типом или атрибутами
+    - {id: Станок С-1, type: Product, aliases: [С-1]}
+  edges:
+    - [Станок С-1, MADE_BY, Завод Альфа]                       # текст возьмётся из шаблона связи
+    - [Завод Альфа, LOCATED_IN, Тула]
+    - [Станок С-1, INCLUDES, ЧПУ, "Паспорт: станок С-1 оснащён ЧПУ."]   # свой текст документа
+    - [Станок С-2, INCLUDES, ручное управление, "Паспорт: станок С-2 — ручное управление."]
+    # версия факта с датой:
+    # - {s: Станок С-1, r: HAS_PRICE, o: 5 млн, attrs: {valid_from: "2024-01-01"}, text: "…"}
+
+documents:                    # документы-дистракторы и документы с совместными упоминаниями
+  - {text: "Станок С-1М — снятая с производства модель, выпускалась другим заводом."}
+  # - {id: expo, mentions: [Завод Альфа, Завод Бета], text: "На выставке были Завод Альфа и Завод Бета."}
+
+generators:
+  # kind: path — вопрос о конце пути по графу.
+  #   path: шаги; ~REL — против направления; REL* — транзитивно до конца
+  #   require: end (по умолчанию) | path (все узлы пути)
+  #   forbid_path: узлы, достижимые этим путём, считаются запрещёнными в ответе
+  #   forbid_homonyms: запрещены ответы для одноимённых узлов другого типа
+  #   start_type / only: ограничение стартовых узлов; leaf_only, min_hops
+  - id: maker-city
+    kind: path
+    category: multi_hop
+    path: [MADE_BY, LOCATED_IN]
+    question: "В каком городе находится производитель изделия «{start}»?"
+
+  # kind: set_difference — «какие X НЕ связаны с O»
+  - id: no-cnc
+    kind: set_difference
+    category: negation
+    type: Product
+    rel: INCLUDES
+    objects: [ЧПУ]
+    question: "Какие станки НЕ оснащены: {o}?"
+
+  # Остальные виды:
+  #   pair           — вердикт о паре: path, expect: linked | absent, verdict: [[маркеры]], forbid: [маркеры]
+  #   aggregate      — уникальные объекты связи и их число: rel, min
+  #   latest         — актуальная версия: rel, date_attr
+  #   centrality     — узел с максимальным посредничеством: rel, scope_attr, forbid_type
+  # Категории: multi_hop, common_neighbor, hierarchy, alias, disambiguation, directionality,
+  #   false_link, hidden_rule, negation, aggregation, causal, temporal, centrality
+
+settings:                     # значения по умолчанию; проект может их переопределить
+  max_hops: 6
+  strictness: stem            # strict | stem | fuzzy
+  pass_recall: 1.0
+  weights: {multi_hop: 2}

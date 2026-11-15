@@ -1,0 +1,778 @@
+"""REST API и раздача фронтенда."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+import secrets
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import Settings
+from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
+from .db import DB, dumps, loads, new_id, now
+from .generators import CATEGORIES
+from .packs import Pack, PackError, PackRegistry, load_custom, merge_settings, parse_overlay
+from .runner import INSERT_RESULT, Runner, finalize, result_row
+from .scoring import compare, score_case
+from .security import RateLimiter, SecretBox, hash_password, new_token, token_hash, verify_password
+
+COOKIE = "aieval_session"
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CSP_APP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+           "object-src 'none'; base-uri 'self'")
+
+
+def err(status: int, msg: str, **extra):
+    raise HTTPException(status, {"message": msg, **extra})
+
+
+def create_app(cfg: Settings | None = None) -> FastAPI:
+    cfg = cfg or Settings()
+    db = DB(cfg.db_path)
+    secret = cfg.secret_key
+    if not secret:  # для локального запуска: ключ живёт рядом с базой
+        key_file = Path(cfg.data_dir) / "secret.key"
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        if not key_file.exists():
+            key_file.write_text(secrets.token_urlsafe(48))
+            key_file.chmod(0o600)
+        secret = key_file.read_text().strip()
+    box = SecretBox(secret)
+    registry = PackRegistry(cfg.packs_dir)
+    runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers)
+    limiter = RateLimiter()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        runner.start()
+        yield
+        runner.stop()
+
+    app = FastAPI(title="AI Eval", version="1.0", lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
+    app.state.db, app.state.runner, app.state.registry, app.state.cfg = db, runner, registry, cfg
+
+    @app.exception_handler(HTTPException)
+    async def http_error(_: Request, ex: HTTPException):
+        detail = ex.detail if isinstance(ex.detail, dict) else {"message": str(ex.detail)}
+        return JSONResponse(detail, status_code=ex.status_code)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        resp = await call_next(request)
+        path = request.url.path
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if path.startswith("/embed/"):
+            resp.headers["Content-Security-Policy"] = CSP_APP + "; frame-ancestors *"
+        elif not path.startswith("/v1/"):
+            resp.headers["Content-Security-Policy"] = CSP_APP + "; frame-ancestors 'none'"
+            resp.headers["X-Frame-Options"] = "DENY"
+        if path.startswith("/v1/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    # ------------------------------------------------------------------ auth
+    def client_ip(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    def current_user(request: Request):
+        token = request.cookies.get(COOKIE)
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+        token = request.headers.get("x-api-key") or token
+        if not token:
+            err(401, "Требуется вход")
+        h = token_hash(token)
+        if token.startswith("ak_"):
+            key = db.one("SELECT * FROM api_keys WHERE key_hash=?", h)
+            if not key:
+                err(401, "Неверный API-ключ")
+            db.x("UPDATE api_keys SET last_used_at=? WHERE id=?", now(), key["id"])
+            user_id = key["user_id"]
+        else:
+            sess = db.one("SELECT * FROM sessions WHERE token_hash=?", h)
+            if not sess or sess["expires_at"] < now():
+                err(401, "Сессия истекла — войдите снова")
+            user_id = sess["user_id"]
+        user = db.one("SELECT * FROM users WHERE id=?", user_id)
+        if not user:
+            err(401, "Требуется вход")
+        return user
+
+    User = Depends(current_user)
+
+    def user_view(u) -> dict:
+        return {"id": u["id"], "email": u["email"], "is_guest": bool(u["is_guest"]),
+                "limits": {"runs_per_day": cfg.guest_runs_per_day if u["is_guest"] else cfg.user_runs_per_day,
+                           "projects": cfg.guest_projects if u["is_guest"] else cfg.user_projects}}
+
+    def open_session(response: Response, user_id: str) -> str:
+        token = new_token("s_")
+        db.x("INSERT INTO sessions VALUES (?,?,?)", token_hash(token), user_id, now() + cfg.session_days * 86400)
+        response.set_cookie(COOKIE, token, max_age=cfg.session_days * 86400, httponly=True,
+                            samesite="lax", secure=cfg.secure_cookie, path="/")
+        return token
+
+    def check_credentials(body: dict) -> tuple[str, str]:
+        email = str(body.get("email") or "").strip().lower()
+        password = str(body.get("password") or "")
+        if not EMAIL_RE.match(email) or len(email) > 200:
+            err(422, "Укажите корректную почту")
+        if len(password) < 8 or len(password) > 200:
+            err(422, "Пароль должен быть не короче 8 символов")
+        return email, password
+
+    def throttle(request: Request, name: str, limit: int, window: float = 600):
+        if not limiter.allow(f"{name}:{client_ip(request)}", limit, window):
+            err(429, "Слишком много попыток. Подождите несколько минут")
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "packs": sorted(registry.builtin), "pack_errors": registry.errors}
+
+    @app.get("/v1/meta")
+    def meta():
+        return {"categories": [{"id": k, **v} for k, v in CATEGORIES.items()], "presets": PRESETS,
+                "kinds": KINDS, "allow_registration": cfg.allow_registration, "allow_guests": cfg.allow_guests,
+                "allow_private_targets": cfg.allow_private_targets, "public_url": cfg.public_url}
+
+    @app.post("/v1/auth/register")
+    def register(request: Request, response: Response, body: dict = Body(...)):
+        if not cfg.allow_registration:
+            err(403, "Регистрация отключена администратором")
+        throttle(request, "register", 10)
+        email, password = check_credentials(body)
+        if db.one("SELECT 1 FROM users WHERE email=?", email):
+            err(409, "Эта почта уже зарегистрирована — войдите")
+        uid = new_id()
+        db.x("INSERT INTO users VALUES (?,?,?,0,?)", uid, email, hash_password(password), now())
+        token = open_session(response, uid)
+        return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", uid)), "token": token}
+
+    @app.post("/v1/auth/login")
+    def login(request: Request, response: Response, body: dict = Body(...)):
+        throttle(request, "login", 20)
+        email = str(body.get("email") or "").strip().lower()
+        user = db.one("SELECT * FROM users WHERE email=?", email)
+        # Одинаковый ответ на «нет такого» и «не тот пароль»: перебором их не различить
+        if not user or not verify_password(str(body.get("password") or ""), user["password_hash"]):
+            err(401, "Неверная почта или пароль")
+        token = open_session(response, user["id"])
+        return {"user": user_view(user), "token": token}
+
+    @app.post("/v1/auth/guest")
+    def guest(request: Request, response: Response):
+        if not cfg.allow_guests:
+            err(403, "Гостевой режим отключён")
+        throttle(request, "guest", 20, 3600)
+        uid = new_id()
+        db.x("INSERT INTO users VALUES (?,?,?,1,?)", uid, None, None, now())
+        token = open_session(response, uid)
+        return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", uid)), "token": token}
+
+    @app.post("/v1/auth/upgrade")
+    def upgrade(body: dict = Body(...), user=User):
+        """Гость завершает регистрацию и сохраняет свои проекты."""
+        if not user["is_guest"]:
+            err(409, "Аккаунт уже зарегистрирован")
+        if not cfg.allow_registration:
+            err(403, "Регистрация отключена администратором")
+        email, password = check_credentials(body)
+        if db.one("SELECT 1 FROM users WHERE email=?", email):
+            err(409, "Эта почта уже зарегистрирована")
+        db.x("UPDATE users SET email=?, password_hash=?, is_guest=0 WHERE id=?", email, hash_password(password), user["id"])
+        return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", user["id"]))}
+
+    @app.post("/v1/auth/logout")
+    def logout(request: Request, response: Response):
+        token = request.cookies.get(COOKIE)
+        if token:
+            db.x("DELETE FROM sessions WHERE token_hash=?", token_hash(token))
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/v1/auth/me")
+    def me(user=User):
+        return user_view(user)
+
+    @app.get("/v1/api-keys")
+    def list_keys(user=User):
+        return [{"id": k["id"], "name": k["name"], "prefix": k["prefix"], "created_at": k["created_at"],
+                 "last_used_at": k["last_used_at"]}
+                for k in db.q("SELECT * FROM api_keys WHERE user_id=? ORDER BY created_at DESC", user["id"])]
+
+    @app.post("/v1/api-keys", status_code=201)
+    def create_key(body: dict = Body(...), user=User):
+        if user["is_guest"]:
+            err(403, "API-ключи доступны после регистрации")
+        if db.one("SELECT COUNT(*) c FROM api_keys WHERE user_id=?", user["id"])["c"] >= 20:
+            err(409, "Достигнут лимит ключей (20)")
+        name = str(body.get("name") or "").strip()[:80] or "ключ"
+        key = new_token("ak_")
+        kid = new_id()
+        db.x("INSERT INTO api_keys VALUES (?,?,?,?,?,?,NULL)", kid, user["id"], name, token_hash(key), key[:10], now())
+        return {"id": kid, "name": name, "key": key, "prefix": key[:10]}
+
+    @app.delete("/v1/api-keys/{kid}")
+    def delete_key(kid: str, user=User):
+        if not db.x("DELETE FROM api_keys WHERE id=? AND user_id=?", kid, user["id"]):
+            err(404, "Ключ не найден")
+        return {"ok": True}
+
+    # ----------------------------------------------------------------- packs
+    def custom_pack(user_id: str, pack_id: str) -> Pack | None:
+        row = db.one("SELECT source FROM custom_packs WHERE user_id=? AND pack_id=?", user_id, pack_id)
+        return load_custom(row["source"], user_id) if row else None
+
+    def resolve_pack(user, pack_id: str) -> Pack:
+        pack = registry.get(pack_id) or custom_pack(user["id"], pack_id)
+        if pack is None:
+            err(404, "Пакет не найден")
+        return pack
+
+    @app.get("/v1/packs")
+    def list_packs(user=User):
+        out = [p.meta() for p in registry.builtin.values()]
+        for row in db.q("SELECT source FROM custom_packs WHERE user_id=? ORDER BY created_at", user["id"]):
+            try:
+                out.append(load_custom(row["source"], user["id"]).meta())
+            except PackError:
+                continue
+        return out
+
+    @app.get("/v1/packs/template", response_class=PlainTextResponse)
+    def pack_template():
+        return (cfg.packs_dir / "template.yaml").read_text(encoding="utf-8")
+
+    @app.get("/v1/packs/{pack_id}")
+    def get_pack(pack_id: str, user=User):
+        return resolve_pack(user, pack_id).detail()
+
+    @app.post("/v1/packs", status_code=201)
+    def upload_pack(body: dict = Body(...), user=User):
+        source = str(body.get("source") or "")
+        if not source.strip():
+            err(422, "Пустой файл пакета")
+        if len(source.encode()) > cfg.max_upload_bytes:
+            err(413, f"Файл больше {cfg.max_upload_bytes // 1024} КБ")
+        try:
+            pack = load_custom(source, user["id"])
+        except PackError as ex:
+            err(422, "Пакет не прошёл проверку", errors=ex.errors[:50])
+        if registry.get(pack.id):
+            err(409, f"Идентификатор «{pack.id}» занят встроенным пакетом — выберите другой id")
+        if not db.one("SELECT 1 FROM custom_packs WHERE user_id=? AND pack_id=?", user["id"], pack.id) and \
+                db.one("SELECT COUNT(*) c FROM custom_packs WHERE user_id=?", user["id"])["c"] >= 20:
+            err(409, "Достигнут лимит собственных пакетов (20)")
+        db.x("INSERT INTO custom_packs VALUES (?,?,?,?,?) ON CONFLICT(user_id, pack_id) DO UPDATE SET source=excluded.source",
+             new_id(), user["id"], pack.id, source, now())
+        return pack.meta()
+
+    @app.delete("/v1/packs/{pack_id}")
+    def delete_pack(pack_id: str, user=User):
+        if db.one("SELECT 1 FROM projects WHERE user_id=? AND pack_id=?", user["id"], pack_id):
+            err(409, "Пакет используется в проекте — сначала удалите проект")
+        if not db.x("DELETE FROM custom_packs WHERE user_id=? AND pack_id=?", user["id"], pack_id):
+            err(404, "Собственный пакет не найден")
+        return {"ok": True}
+
+    # -------------------------------------------------------------- projects
+    def get_project(user, pid: str):
+        p = db.one("SELECT * FROM projects WHERE id=? AND user_id=?", pid, user["id"])
+        if not p:
+            err(404, "Проект не найден")
+        return p
+
+    def build_suite(user, project, settings=None, overlay=None) -> tuple[Pack, dict]:
+        pack = resolve_pack(user, project["pack_id"])
+        try:
+            suite = pack.suite(loads(project["settings"], {}) if settings is None else settings,
+                               loads(project["overlay"], {}) if overlay is None else overlay)
+        except PackError as ex:
+            err(422, "Не удалось собрать набор", errors=ex.errors)
+        return pack, suite
+
+    def counts(cases: list[dict]) -> dict:
+        out: dict[str, int] = {}
+        for c in cases:
+            out[c["category"]] = out.get(c["category"], 0) + 1
+        return out
+
+    def last_run(pid: str):
+        r = db.one("SELECT id, status, summary, created_at, target_name FROM runs WHERE project_id=? "
+                   "ORDER BY created_at DESC LIMIT 1", pid)
+        if not r:
+            return None
+        s = loads(r["summary"]) or {}
+        return {"id": r["id"], "status": r["status"], "created_at": r["created_at"], "target_name": r["target_name"],
+                "graph_score": s.get("graph_score"), "pass_rate": s.get("pass_rate")}
+
+    def project_view(user, p, full: bool = False) -> dict:
+        out = {"id": p["id"], "name": p["name"], "pack_id": p["pack_id"], "created_at": p["created_at"],
+               "last_run": last_run(p["id"]),
+               "runs": db.one("SELECT COUNT(*) c FROM runs WHERE project_id=?", p["id"])["c"]}
+        pack = registry.get(p["pack_id"]) or custom_pack(user["id"], p["pack_id"])
+        out["pack_name"] = pack.name if pack else p["pack_id"]
+        if full and pack:
+            settings = loads(p["settings"], {})
+            overlay = loads(p["overlay"], {})
+            suite = pack.suite(settings, overlay)
+            everything = pack.suite({**settings, "disabled_categories": []}, overlay)
+            out.update({
+                "settings": suite["settings"], "pack_settings": pack.settings,
+                "overlay_text": loads(p["overlay_text"], {}) or {"aliases": "", "triples": ""},
+                "cases": len(suite["cases"]), "categories": counts(suite["cases"]),
+                "available": counts(everything["cases"]), "documents": len(suite["documents"]),
+                "relations": [{"id": k, "label": (v or {}).get("label", k), "needs_text": not (v or {}).get("text")}
+                              for k, v in pack.raw["ontology"]["relations"].items()],
+            })
+        return out
+
+    @app.get("/v1/projects")
+    def list_projects(user=User):
+        return [project_view(user, p) for p in
+                db.q("SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC", user["id"])]
+
+    @app.post("/v1/projects", status_code=201)
+    def create_project(body: dict = Body(...), user=User):
+        limit = cfg.guest_projects if user["is_guest"] else cfg.user_projects
+        if db.one("SELECT COUNT(*) c FROM projects WHERE user_id=?", user["id"])["c"] >= limit:
+            err(409, f"Достигнут лимит проектов ({limit})" +
+                (". Зарегистрируйтесь, чтобы создать больше" if user["is_guest"] else ""))
+        pack = resolve_pack(user, str(body.get("pack_id") or ""))
+        name = str(body.get("name") or "").strip()[:120] or pack.name
+        settings = {k: v for k, v in (body.get("settings") or {}).items() if k in pack.settings}
+        pid = new_id()
+        db.x("INSERT INTO projects (id, user_id, name, pack_id, settings, created_at) VALUES (?,?,?,?,?,?)",
+             pid, user["id"], name, pack.id, dumps(settings), now())
+        return project_view(user, db.one("SELECT * FROM projects WHERE id=?", pid), full=True)
+
+    @app.get("/v1/projects/{pid}")
+    def read_project(pid: str, user=User):
+        return project_view(user, get_project(user, pid), full=True)
+
+    def parse_project_update(user, project, body: dict):
+        pack = resolve_pack(user, project["pack_id"])
+        settings = loads(project["settings"], {})
+        if isinstance(body.get("settings"), dict):
+            settings = {k: v for k, v in body["settings"].items() if k in pack.settings}
+        text = loads(project["overlay_text"], {}) or {}
+        aliases = str(body["aliases_text"]) if "aliases_text" in body else text.get("aliases", "")
+        triples = str(body["triples_text"]) if "triples_text" in body else text.get("triples", "")
+        if len(aliases) + len(triples) > cfg.max_upload_bytes:
+            err(413, "Расширение слишком большое")
+        overlay, errors = parse_overlay(pack, aliases, triples)
+        if errors:
+            err(422, "Проверьте расширение пакета", errors=errors[:50])
+        try:
+            suite = pack.suite(settings, overlay)
+            base = pack.suite(settings, {})
+        except PackError as ex:
+            err(422, "Не удалось собрать набор", errors=ex.errors)
+        return settings, overlay, {"aliases": aliases, "triples": triples}, suite, base
+
+    @app.post("/v1/projects/{pid}/preview")
+    def preview_project(pid: str, body: dict = Body(...), user=User):
+        """Как изменится набор, если применить настройки. Ничего не сохраняет."""
+        _, _, _, suite, base = parse_project_update(user, get_project(user, pid), body)
+        return {"cases": len(suite["cases"]), "categories": counts(suite["cases"]),
+                "added_by_extension": len(suite["cases"]) - len(base["cases"]),
+                "documents": len(suite["documents"])}
+
+    @app.put("/v1/projects/{pid}")
+    def update_project(pid: str, body: dict = Body(...), user=User):
+        project = get_project(user, pid)
+        settings, overlay, text, _, _ = parse_project_update(user, project, body)
+        name = str(body.get("name") or project["name"]).strip()[:120] or project["name"]
+        db.x("UPDATE projects SET name=?, settings=?, overlay=?, overlay_text=? WHERE id=?",
+             name, dumps(settings), dumps(overlay), dumps(text), pid)
+        return project_view(user, get_project(user, pid), full=True)
+
+    @app.delete("/v1/projects/{pid}")
+    def delete_project(pid: str, user=User):
+        get_project(user, pid)
+        db.x("DELETE FROM projects WHERE id=?", pid)
+        return {"ok": True}
+
+    @app.get("/v1/projects/{pid}/suite")
+    def project_suite(pid: str, user=User):
+        """Вопросы без эталона: эталон не отдаётся до прогона."""
+        _, suite = build_suite(user, get_project(user, pid))
+        return {"cases": [{"id": c["id"], "category": c["category"], "question": c["question"], "hops": c["hops"],
+                           "operation": c["operation"]} for c in suite["cases"]],
+                "categories": counts(suite["cases"]), "documents": len(suite["documents"])}
+
+    def jsonl(rows: list[dict], filename: str) -> Response:
+        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+        return Response(text, media_type="application/x-ndjson",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    @app.get("/v1/projects/{pid}/corpus")
+    def project_corpus(pid: str, user=User):
+        project = get_project(user, pid)
+        _, suite = build_suite(user, project)
+        return jsonl(suite["documents"], f"corpus-{project['pack_id']}.jsonl")
+
+    @app.get("/v1/projects/{pid}/questions")
+    def project_questions(pid: str, user=User):
+        project = get_project(user, pid)
+        _, suite = build_suite(user, project)
+        return jsonl([{"case_id": c["id"], "question": c["question"]} for c in suite["cases"]],
+                     f"questions-{project['pack_id']}.jsonl")
+
+    @app.get("/v1/projects/{pid}/graph")
+    def project_graph(pid: str, user=User):
+        from .packs import graph_view
+        project = get_project(user, pid)
+        kg, _, _ = resolve_pack(user, project["pack_id"]).build(loads(project["overlay"], {}))
+        return graph_view(kg)
+
+    # --------------------------------------------------------------- targets
+    def target_view(t) -> dict:
+        return {"id": t["id"], "name": t["name"], "kind": t["kind"], "kind_name": KINDS.get(t["kind"], t["kind"]),
+                "config": public_config(t["kind"], loads(t["config"], {})), "created_at": t["created_at"]}
+
+    def get_target(user, tid: str):
+        t = db.one("SELECT t.* FROM targets t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND p.user_id=?",
+                   tid, user["id"])
+        if not t:
+            err(404, "Подключение не найдено")
+        return t
+
+    def target_config(kind: str, body: dict, old: dict | None = None) -> dict:
+        if kind == "http":
+            try:
+                return normalize_http_config(body.get("config") or {}, box, old)
+            except ConnectorError as ex:
+                err(422, str(ex))
+        if kind == "demo_naive":
+            return {"top_k": max(1, min(int((body.get("config") or {}).get("top_k") or 2), 10))}
+        if kind == "demo_graph":
+            return {}
+        err(422, "Неизвестный тип подключения")
+
+    @app.get("/v1/projects/{pid}/targets")
+    def list_targets(pid: str, user=User):
+        get_project(user, pid)
+        return [target_view(t) for t in db.q("SELECT * FROM targets WHERE project_id=? ORDER BY created_at", pid)]
+
+    @app.post("/v1/projects/{pid}/targets", status_code=201)
+    def create_target(pid: str, body: dict = Body(...), user=User):
+        get_project(user, pid)
+        if db.one("SELECT COUNT(*) c FROM targets WHERE project_id=?", pid)["c"] >= 20:
+            err(409, "Достигнут лимит подключений в проекте (20)")
+        kind = str(body.get("kind") or "")
+        config = target_config(kind, body)
+        name = str(body.get("name") or "").strip()[:120] or KINDS[kind]
+        tid = new_id()
+        db.x("INSERT INTO targets VALUES (?,?,?,?,?,?)", tid, pid, name, kind, dumps(config), now())
+        return target_view(db.one("SELECT * FROM targets WHERE id=?", tid))
+
+    @app.put("/v1/targets/{tid}")
+    def update_target(tid: str, body: dict = Body(...), user=User):
+        t = get_target(user, tid)
+        config = target_config(t["kind"], body, loads(t["config"], {}))
+        name = str(body.get("name") or t["name"]).strip()[:120] or t["name"]
+        db.x("UPDATE targets SET name=?, config=? WHERE id=?", name, dumps(config), tid)
+        return target_view(db.one("SELECT * FROM targets WHERE id=?", tid))
+
+    @app.delete("/v1/targets/{tid}")
+    def delete_target(tid: str, user=User):
+        get_target(user, tid)
+        db.x("DELETE FROM targets WHERE id=?", tid)
+        return {"ok": True}
+
+    def probe(user, project, kind: str, config: dict) -> dict:
+        _, suite = build_suite(user, project)
+        if not suite["cases"]:
+            err(422, "В наборе нет кейсов — включите хотя бы одну категорию")
+        case = suite["cases"][0]
+        conn = make_connector(kind, config, suite, box, cfg.allow_private_targets, cfg.max_response_bytes)
+        try:
+            reply = conn.ask(case)
+        finally:
+            conn.close()
+        return {"ok": reply["error"] is None, "question": case["question"], "answer": reply["answer"][:2000],
+                "contexts": (reply.get("contexts") or [])[:5], "contexts_found": reply.get("contexts") is not None,
+                "latency_ms": reply["latency_ms"], "error": reply["error"], "raw": reply.get("raw", "")[:2000]}
+
+    @app.post("/v1/projects/{pid}/targets/probe")
+    def probe_unsaved(pid: str, request: Request, body: dict = Body(...), user=User):
+        """Проверка подключения до сохранения: один пробный вопрос."""
+        throttle(request, f"probe:{user['id']}", 30, 300)
+        project = get_project(user, pid)
+        kind = str(body.get("kind") or "")
+        return probe(user, project, kind, target_config(kind, body))
+
+    @app.post("/v1/targets/{tid}/test")
+    def test_target(tid: str, request: Request, user=User):
+        throttle(request, f"probe:{user['id']}", 30, 300)
+        t = get_target(user, tid)
+        return probe(user, db.one("SELECT * FROM projects WHERE id=?", t["project_id"]), t["kind"], loads(t["config"], {}))
+
+    # ------------------------------------------------------------------ runs
+    def run_view(r, with_suite_info: bool = False) -> dict:
+        out = {"id": r["id"], "project_id": r["project_id"], "target_id": r["target_id"],
+               "target_name": r["target_name"], "target_kind": r["target_kind"], "status": r["status"],
+               "error": r["error"], "total": r["total"], "done": r["done"], "summary": loads(r["summary"]),
+               "created_at": r["created_at"], "started_at": r["started_at"], "finished_at": r["finished_at"],
+               "share_token": r["share_token"]}
+        if with_suite_info:
+            suite = loads(r["suite"])
+            out.update({"pack_id": suite["pack_id"], "pack_name": suite["pack_name"], "settings": suite["settings"]})
+        return out
+
+    def get_run(user, rid: str):
+        r = db.one("SELECT * FROM runs WHERE id=? AND user_id=?", rid, user["id"])
+        if not r:
+            err(404, "Прогон не найден")
+        return r
+
+    def check_quota(user):
+        limit = cfg.guest_runs_per_day if user["is_guest"] else cfg.user_runs_per_day
+        used = db.one("SELECT COUNT(*) c FROM runs WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"]
+        if used >= limit:
+            err(429, f"Дневной лимит прогонов исчерпан ({limit})" +
+                (". Зарегистрируйтесь, чтобы увеличить лимит" if user["is_guest"] else ""))
+
+    def narrowed_suite(user, project, body: dict) -> dict:
+        _, suite = build_suite(user, project)
+        cats = body.get("categories")
+        if cats:
+            suite["cases"] = [c for c in suite["cases"] if c["category"] in cats]
+        if body.get("limit"):
+            suite["cases"] = suite["cases"][:max(1, int(body["limit"]))]
+        if not suite["cases"]:
+            err(422, "В наборе нет кейсов — включите хотя бы одну категорию")
+        return suite
+
+    @app.get("/v1/projects/{pid}/runs")
+    def list_runs(pid: str, user=User):
+        get_project(user, pid)
+        return [run_view(r) for r in db.q("SELECT * FROM runs WHERE project_id=? ORDER BY created_at DESC LIMIT 200", pid)]
+
+    @app.post("/v1/projects/{pid}/runs", status_code=202)
+    def create_run(pid: str, body: dict = Body(...), user=User):
+        project = get_project(user, pid)
+        target = db.one("SELECT * FROM targets WHERE id=? AND project_id=?", str(body.get("target_id") or ""), pid)
+        if not target:
+            err(422, "Выберите подключение")
+        check_quota(user)
+        suite = narrowed_suite(user, project, body)
+        rid = new_id()
+        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at) "
+             "VALUES (?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], target["id"], target["name"], target["kind"],
+             "queued", len(suite["cases"]), dumps(suite), now())
+        runner.notify()
+        return run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
+
+    @app.post("/v1/projects/{pid}/runs/upload", status_code=201)
+    def upload_run(pid: str, body: dict = Body(...), user=User):
+        """Офлайн-режим: ответы получены у пользователя, здесь только оценка."""
+        project = get_project(user, pid)
+        check_quota(user)
+        text = str(body.get("jsonl") or "")
+        if len(text.encode()) > cfg.max_upload_bytes * 4:
+            err(413, "Файл ответов слишком большой")
+        answers, bad = {}, 0
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+                answers[str(row["case_id"])] = row
+            except (ValueError, KeyError, TypeError):
+                bad += 1
+        if not answers:
+            err(422, "Не найдено ни одной строки вида {\"case_id\": …, \"answer\": …}")
+        suite = narrowed_suite(user, project, body)
+        known = {c["id"] for c in suite["cases"]}
+        unknown = len([k for k in answers if k not in known])
+        docs = {d["id"]: d["text"] for d in suite["documents"]}
+        rid = new_id()
+        name = str(body.get("name") or "").strip()[:120] or "Офлайн-выгрузка"
+        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, started_at) "
+             "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], None, name, "upload", "running",
+             len(suite["cases"]), dumps(suite), now(), now())
+        rows = []
+        for case in suite["cases"]:
+            row = answers.get(case["id"])
+            ctx = row.get("contexts") if row else None
+            reply = {"answer": str(row.get("answer") or "") if row else "", "contexts": ctx if isinstance(ctx, list) else None,
+                     "latency_ms": row.get("latency_ms") if row and isinstance(row.get("latency_ms"), (int, float)) else None,
+                     "error": None if row else "Нет ответа в загруженном файле"}
+            rows.append(result_row(rid, case, reply, score_case(case, reply["answer"], reply["contexts"], suite["settings"], docs)))
+        db.many(INSERT_RESULT, rows)
+        finalize(db, rid, suite)
+        out = run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
+        out["upload"] = {"matched": len(answers) - unknown, "unknown_case_ids": unknown, "bad_lines": bad,
+                         "missing": len(known) - (len(answers) - unknown)}
+        return out
+
+    @app.get("/v1/runs/compare")
+    def compare_runs(a: str, b: str, user=User):
+        ra, rb = get_run(user, a), get_run(user, b)
+        return {"a": run_view(ra, True), "b": run_view(rb, True),
+                **compare(result_rows(a), result_rows(b), loads(ra["summary"]) or {}, loads(rb["summary"]) or {})}
+
+    @app.get("/v1/runs/{rid}")
+    def read_run(rid: str, user=User):
+        return run_view(get_run(user, rid), True)
+
+    def result_rows(rid: str, suite: dict | None = None) -> list[dict]:
+        cases = {c["id"]: c for c in (suite or {}).get("cases", [])}
+        out = []
+        for r in db.q("SELECT * FROM results WHERE run_id=? ORDER BY category, case_id", rid):
+            row = {"case_id": r["case_id"], "category": r["category"], "hops": r["hops"], "question": r["question"],
+                   "answer": r["answer"], "contexts": loads(r["contexts"], []), "latency_ms": r["latency_ms"],
+                   "error": r["error"], **loads(r["score"])}
+            case = cases.get(r["case_id"])
+            if case:  # после прогона эталон раскрывается: без него результат не отладить
+                row.update({"gold_answer": case["gold_answer"], "operation": case["operation"],
+                            "subgraph": case["subgraph"], "support_docs": case["support_docs"]})
+            out.append(row)
+        return out
+
+    @app.get("/v1/runs/{rid}/results")
+    def read_results(rid: str, user=User):
+        run = get_run(user, rid)
+        return result_rows(rid, loads(run["suite"]))
+
+    @app.post("/v1/runs/{rid}/cancel")
+    def cancel_run(rid: str, user=User):
+        run = get_run(user, rid)
+        if run["status"] not in ("queued", "running"):
+            err(409, "Прогон уже завершён")
+        db.x("UPDATE runs SET status='cancelled', finished_at=? WHERE id=?", now(), rid)
+        return run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
+
+    @app.delete("/v1/runs/{rid}")
+    def delete_run(rid: str, user=User):
+        get_run(user, rid)
+        db.x("DELETE FROM runs WHERE id=?", rid)
+        return {"ok": True}
+
+    @app.post("/v1/runs/{rid}/share")
+    def share_run(rid: str, body: dict = Body(default={}), user=User):
+        run = get_run(user, rid)
+        if body.get("enabled", True):
+            token = run["share_token"] or secrets.token_urlsafe(18)
+        else:
+            token = None
+        db.x("UPDATE runs SET share_token=? WHERE id=?", token, rid)
+        return {"share_token": token}
+
+    @app.get("/v1/public/runs/{token}")
+    def public_run(token: str):
+        run = db.one("SELECT * FROM runs WHERE share_token=?", token)
+        if not run or len(token) < 16:
+            err(404, "Отчёт не найден или доступ к нему закрыт")
+        view = run_view(run, True)
+        view.pop("target_id")
+        return {"run": view, "results": result_rows(run["id"], loads(run["suite"]))}
+
+    @app.get("/v1/runs/{rid}/export")
+    def export_run(rid: str, format: str = "json", user=User):
+        run = get_run(user, rid)
+        rows = result_rows(rid, loads(run["suite"]))
+        view = run_view(run, True)
+        name = f"ai-eval-{rid}"
+        if format == "json":
+            return Response(json.dumps({"run": view, "results": rows}, ensure_ascii=False, indent=2),
+                            media_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="{name}.json"'})
+        if format == "csv":
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["case_id", "category", "hops", "passed", "fact_recall", "forbidden_hits", "context_recall",
+                        "path_coverage", "latency_ms", "error", "question", "answer", "missed", "forbidden"])
+            for r in rows:
+                w.writerow([r["case_id"], r["category"], r["hops"], int(r["passed"]), r["fact_recall"],
+                            r["forbidden_hits"], r["context_recall"], r["path_coverage"], r["latency_ms"],
+                            r["error"] or "", r["question"], r["answer"], "; ".join(r["missed"]), "; ".join(r["forbidden"])])
+            return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+        if format == "md":
+            return Response(markdown_report(view, rows), media_type="text/markdown; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}.md"'})
+        err(422, "Формат: json, csv или md")
+
+    # ---------------------------------------------------------------- static
+    web = Path(cfg.web_dir)
+
+    def page(name: str):
+        return FileResponse(web / name, headers={"Cache-Control": "no-cache"})
+
+    if web.exists():
+        app.mount("/static", StaticFiles(directory=web / "static"), name="static")
+
+        @app.get("/", include_in_schema=False)
+        def landing():
+            return page("index.html")
+
+        @app.get("/app", include_in_schema=False)
+        @app.get("/share/{token}", include_in_schema=False)
+        def spa(token: str = ""):
+            return page("app.html")
+
+        @app.get("/embed/report/{token}", include_in_schema=False)
+        @app.get("/embed/check", include_in_schema=False)
+        def embed(token: str = ""):
+            return page("embed.html")
+
+        @app.get("/embed.js", include_in_schema=False)
+        def embed_js():
+            return FileResponse(web / "embed.js", media_type="text/javascript", headers={"Cache-Control": "max-age=300"})
+
+        @app.get("/sw.js", include_in_schema=False)
+        def sw():
+            return FileResponse(web / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        def manifest():
+            return FileResponse(web / "manifest.webmanifest", media_type="application/manifest+json")
+
+    return app
+
+
+def markdown_report(run: dict, rows: list[dict]) -> str:
+    s = run.get("summary") or {}
+
+    def pct(v):
+        return "—" if v is None else f"{v * 100:.0f}%"
+
+    lo, hi = s.get("pass_rate_ci", [0, 0])
+    lines = [
+        f"# Отчёт AI Eval: {run['target_name']}", "",
+        f"Пакет: **{run.get('pack_name', '')}** · статус: {run['status']} · кейсов: {s.get('total', 0)}", "",
+        "| Метрика | Значение |", "|---|---|",
+        f"| Графовый балл | **{s.get('graph_score', 0)}** из 100 |",
+        f"| Pass Rate | {pct(s.get('pass_rate'))} (95% ДИ {pct(lo)}–{pct(hi)}) |",
+        f"| Fact Recall | {pct(s.get('fact_recall'))} |",
+        f"| Context Recall | {pct(s.get('context_recall'))} |",
+        f"| Path Coverage | {pct(s.get('path_coverage'))} |",
+        f"| Ошибки вызова | {s.get('errors', 0)} |",
+        f"| Задержка p50 / p95, мс | {s.get('latency_p50') or '—'} / {s.get('latency_p95') or '—'} |", "",
+        "## По категориям", "", "| Категория | Пройдено | Pass Rate |", "|---|---|---|",
+    ]
+    lines += [f"| {c['title']} | {c['passed']}/{c['total']} | {pct(c['pass_rate'])} |" for c in s.get("categories", [])]
+    if s.get("failures"):
+        lines += ["", "## Профиль отказов", ""]
+        lines += [f"- **{f['title']}** ({f['failed']} из {f['total']} не пройдено). {f['advice']}" for f in s["failures"]]
+    failed = [r for r in rows if not r["passed"]]
+    if failed:
+        lines += ["", "## Непройденные кейсы", ""]
+        for r in failed:
+            why = r["error"] or "; ".join(filter(None, [
+                "не найдено: " + ", ".join(r["missed"]) if r["missed"] else "",
+                "запрещённое: " + ", ".join(r["forbidden"]) if r["forbidden"] else ""]))
+            lines.append(f"- `{r['category']}` {r['question']} — {why}")
+    return "\n".join(lines) + "\n"

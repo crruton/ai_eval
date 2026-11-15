@@ -1,0 +1,126 @@
+id: finance
+name: Finance — структура владения и продукты
+domain: Финансы
+language: ru
+version: 1
+description: >-
+  Цепочки владения и конечные бенефициары, направление сделок M&A, тарифы и версии условий,
+  агрегация контрагентов, скрытые ограничения по продуктам. Все компании вымышлены.
+
+ontology:
+  entity_types:
+    Company: {label: Компания}
+    Person: {label: Физлицо}
+    Country: {label: Юрисдикция}
+    Product: {label: Продукт}
+    Card: {label: Карта}
+    Segment: {label: Сегмент клиентов}
+    Value: {label: Значение}
+  relations:
+    OWNED_BY: {label: принадлежит, domain: Company, text: "Контролирующим участником компании {s} является {o}."}
+    REGISTERED_IN: {label: юрисдикция, range: Country, text: "{s}: юрисдикция регистрации — {o}."}
+    ACQUIRED: {label: приобрёл, domain: Company, range: Company}
+    HAS_RATE: {label: ставка, domain: Product, range: Value}
+    INCLUDES: {label: включает, range: Value}
+    HAS_COUNTERPARTY: {label: контрагент, domain: Company, range: Company}
+    RESTRICTED_FOR: {label: недоступен для, domain: Product, range: Segment}
+    IS_IN: {label: относится к сегменту, domain: Company, range: Segment, text: "По скорингу клиент {s} отнесён к сегменту: {o}."}
+
+graph:
+  nodes:
+    - {id: ООО Ромашка-Финанс, type: Company, aliases: [Ромашка-Финанс]}
+    - {id: АО Холдинг Дельта, type: Company, aliases: [Холдинг Дельта]}
+    - {id: Kestrel Holdings Ltd, type: Company, aliases: [Kestrel Holdings]}
+    - {id: Мартынов А. В., type: Person, aliases: [Мартынов]}
+    - {id: Финтех Ладога, type: Company, aliases: [Ладога]}
+    - {id: Банк Онега, type: Company, aliases: [Онега]}
+    - {id: ПроцессингПлюс, type: Company}
+    - {id: Вклад Надёжный, type: Product, aliases: [Надежный]}
+    - {id: Карта Старт, type: Card, aliases: [Старт]}
+    - {id: Карта Профи, type: Card, aliases: [Профи]}
+    - {id: Карта Премьер, type: Card, aliases: [Премьер]}
+    - {id: Овердрафт Бизнес, type: Product}
+    - {id: высокий риск, type: Segment, aliases: [высокого риска, высокому риску]}
+    - {id: ООО Трансснаб, type: Company, aliases: [Трансснаб]}
+    - {id: ИП Соловьёв, type: Company, aliases: [Соловьев, ИП Соловьев А. П.]}
+  edges:
+    - [ООО Ромашка-Финанс, OWNED_BY, АО Холдинг Дельта]
+    - [АО Холдинг Дельта, OWNED_BY, Kestrel Holdings Ltd]
+    - [Kestrel Holdings Ltd, OWNED_BY, Мартынов А. В.]
+    - [Kestrel Holdings Ltd, REGISTERED_IN, Кипр]
+    - [АО Холдинг Дельта, REGISTERED_IN, Россия]
+    - [Банк Онега, ACQUIRED, Финтех Ладога, "Финтех Ладога, ранее самостоятельная компания, вошёл в периметр банка Онега после закрытия сделки."]
+    - [Финтех Ладога, ACQUIRED, ПроцессингПлюс, "Финтех Ладога активно растёт и поглотил небольшой процессинг ПроцессингПлюс."]
+    - {s: Вклад Надёжный, r: HAS_RATE, o: "16%", attrs: {valid_from: "2024-11-01"},
+       text: "[Тарифы от 2024-11-01] Вклад «Надёжный»: ставка 16% годовых."}
+    - {s: Вклад Надёжный, r: HAS_RATE, o: "13%", attrs: {valid_from: "2025-07-01"},
+       text: "[Тарифы от 2025-07-01] Вклад «Надёжный»: ставка снижена до 13% годовых."}
+    - [Карта Старт, INCLUDES, бесплатное обслуживание, "Карта «Старт»: бесплатное обслуживание, без кэшбэка."]
+    - [Карта Профи, INCLUDES, кэшбэк, "Карта «Профи»: кэшбэк 3% на все покупки, обслуживание 990 рублей в год."]
+    - [Карта Премьер, INCLUDES, кэшбэк, "Карта «Премьер»: повышенный кэшбэк и доступ в бизнес-залы."]
+    - [ООО Трансснаб, HAS_COUNTERPARTY, ИП Соловьёв, "Выписка: платёж ООО Трансснаб в адрес ИП Соловьёв А. П. за перевозку."]
+    - [ООО Трансснаб, HAS_COUNTERPARTY, ИП Соловьёв, "Акт сверки ООО Трансснаб: задолженность перед Соловьёвым погашена."]
+    - [ООО Трансснаб, HAS_COUNTERPARTY, Финтех Ладога, "Договор: ООО Трансснаб подключило эквайринг у Финтех Ладога."]
+    - [ООО Трансснаб, HAS_COUNTERPARTY, Банк Онега, "Выписка: ООО Трансснаб обслуживает расчётный счёт в банке Онега."]
+    - [Овердрафт Бизнес, RESTRICTED_FOR, высокий риск, "Внутренняя политика 4.11: продукт «Овердрафт Бизнес» не предоставляется клиентам сегмента высокого риска."]
+    - [ООО Трансснаб, IS_IN, высокий риск]
+
+documents:
+  - {text: "[Реклама] Овердрафт Бизнес доступен любому юридическому лицу за один день, оформление онлайн."}
+  - {text: "Kestrel Capital LLC — не связанная компания со схожим названием, зарегистрирована в ОАЭ."}
+
+generators:
+  - id: fin-ubo
+    kind: path
+    category: multi_hop
+    path: ["OWNED_BY*"]
+    only: [ООО Ромашка-Финанс, АО Холдинг Дельта]
+    question: "Кто является конечным бенефициаром компании {start}?"
+  - id: fin-chain
+    kind: path
+    category: hierarchy
+    path: ["OWNED_BY*"]
+    require: path
+    only: [ООО Ромашка-Финанс]
+    min_hops: 2
+    question: "Раскрой полную цепочку владения компанией {start} до конечного владельца."
+  - id: fin-jurisdiction
+    kind: path
+    category: multi_hop
+    path: [OWNED_BY, OWNED_BY, REGISTERED_IN]
+    question: "В какой юрисдикции зарегистрирована компания, контролирующая материнскую компанию {start}?"
+  - id: fin-acquirer
+    kind: path
+    category: directionality
+    path: [~ACQUIRED]
+    forbid_path: [ACQUIRED]
+    question: "Кто приобрёл компанию {start}?"
+  - id: fin-rate
+    kind: latest
+    category: temporal
+    rel: HAS_RATE
+    question: "Какая ставка действует сейчас по продукту «{s}»?"
+  - id: fin-cashback
+    kind: set_difference
+    category: negation
+    type: Card
+    rel: INCLUDES
+    objects: [кэшбэк]
+    question: "Какие карты НЕ включают опцию «{o}»?"
+  - id: fin-counterparties
+    kind: aggregate
+    category: aggregation
+    rel: HAS_COUNTERPARTY
+    question: "Перечисли всех уникальных контрагентов компании {s} и укажи их точное количество."
+  - id: fin-restriction
+    kind: pair
+    category: hidden_rule
+    path: [RESTRICTED_FOR, ~IS_IN]
+    question: "Можно ли оформить продукт «{a}» клиенту {b}?"
+    verdict: [[нельзя, не предоставля, недоступ, отказ, не может, запрещ]]
+    forbid: [можно, доступен любому]
+    answer: "Нельзя: «{a}» не предоставляется сегменту «{mid}», а {b} отнесён именно к нему."
+
+settings:
+  max_hops: 6
+  weights: {multi_hop: 2, temporal: 2}

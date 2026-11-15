@@ -1,0 +1,235 @@
+id: core
+name: Core — 14 ловушек наивного RAG
+domain: Общий
+language: ru
+version: 1
+description: >-
+  Базовый набор из исходного ноутбука «14 unit-тестов для RAG»: по одному-трём кейсам
+  на каждую графовую способность. С него удобно начинать — он маленький и наглядный.
+
+ontology:
+  entity_types:
+    Project: {label: Проект}
+    Person: {label: Человек}
+    City: {label: Город}
+    Drug: {label: Препарат}
+    Enzyme: {label: Фермент}
+    Component: {label: Компонент}
+    Service: {label: Микросервис}
+    BusinessService: {label: Бизнес-сервис}
+    Hardware: {label: Процессор}
+    Nature: {label: Природный объект}
+    Beverage: {label: Напиток}
+    Company: {label: Компания}
+    Software: {label: ПО}
+    Tariff: {label: Тариф}
+    Site: {label: Стройка}
+    Contractor: {label: Подрядчик}
+    Event: {label: Событие}
+    Program: {label: Программа}
+    Director: {label: Руководитель}
+    Value: {label: Значение}
+  relations:
+    LED_BY: {label: руководит, domain: Project, range: Person}
+    BORN_IN: {label: родился в, domain: Person, range: City}
+    USES_CURRENCY: {label: использует валюту, domain: City, range: Value}
+    INHIBITS: {label: подавляет, domain: Drug, range: Enzyme}
+    METABOLIZED_BY: {label: метаболизируется, domain: Drug, range: Enzyme}
+    CONTAINS: {label: содержит, domain: Component, range: Component}
+    IMPLEMENTS: {label: реализует, domain: Service, range: BusinessService}
+    HAS_ERROR_RATE: {label: доля ошибок, domain: Service, range: Value}
+    FACES: {label: столкнулся с, range: Value}
+    OWNS: {label: владеет, domain: Company, range: Company}
+    PARTNERS_WITH: {label: партнёр, domain: Company, range: Company}
+    BLOCKS: {label: блокирует, domain: Software, range: Value}
+    IS_A: {label: является, domain: Software, range: Value}
+    INCLUDES: {label: включает, domain: Tariff, range: Value}
+    HAS_CONTRACTOR: {label: подрядчик, domain: Site, range: Contractor}
+    NEXT: {label: привело к, domain: Event, range: Event}
+    HAS_LIMIT: {label: лимит, domain: Program, range: Value}
+    COMMUNICATES_WITH: {label: обращается к, domain: Person, range: Person}
+
+graph:
+  nodes:
+    - {id: Zeus-X, type: Component, aliases: [Zeus-X Supercomputer]}
+    - {id: "Байкал (Процессор)", name: Байкал, type: Hardware}
+    - {id: "Байкал (Озеро)", name: Байкал, type: Nature}
+    - {id: "Байкал (Напиток)", name: Байкал, type: Beverage}
+    - {id: дефицит подложек, type: Value}
+    - {id: микропластик, type: Value, aliases: [загрязнение микропластиком]}
+    - {id: высокий спрос, type: Value}
+    - {id: Т-Банк, type: Company}
+    - {id: Яндекс, type: Company}
+    - {id: МФТИ, type: Company}
+    - {id: In-Memory БД, type: Value, aliases: [In-Memory база данных, In-Memory базы данных]}
+    - {id: Антивирус Щит, type: Software, aliases: [Щит]}
+    - {id: СУБД Авангард, type: Software, aliases: [Авангард]}
+    - {id: Тариф Базовый, type: Tariff, aliases: [Базовый]}
+    - {id: Тариф Смарт, type: Tariff, aliases: [Смарт]}
+    - {id: Тариф Премиум, type: Tariff, aliases: [Премиум]}
+    - {id: СпецСтрой, type: Contractor, aliases: [СпецСтрой ИТ, ООО СпецСтрой]}
+    - {id: Кривой SQL-скрипт, type: Event, aliases: [SQL-скрипт, SQL-миграционный скрипт, SQL-миграция],
+       attrs: {text: "[10:00:00] Разработчик Иван запушил кривой SQL-миграционный скрипт."}}
+    - {id: CPU 100%, type: Event, aliases: [CPU]}
+    - {id: OOM Killer убил БД, type: Event, aliases: [OOM Killer]}
+    - {id: Сервер упал, type: Event, aliases: [база данных недоступна]}
+    - {id: Директор Иван, type: Director, aliases: [Иван],
+       attrs: {text: "[Оргструктура] Директор Иван управляет всем проектом и бюджетами."}}
+    - {id: Анна, type: Person, attrs: {text: "[Оргструктура] Анна — рядовой DevOps-инженер."}}
+    - {id: Менеджер Петр, type: Person, aliases: [Петр]}
+    - {id: Разработчик Олег, type: Person, aliases: [Олег]}
+    - {id: Тестировщик Ольга, type: Person, aliases: [Ольга]}
+  edges:
+    # 1. multi-hop
+    - [Project Chimera, LED_BY, Dr. Elias Thorne, "Project Chimera — это секретная инициатива, которой руководит Dr. Elias Thorne."]
+    - [Dr. Elias Thorne, BORN_IN, Valoria City, "Dr. Elias Thorne — известный физик, родившийся и выросший в Valoria City."]
+    - [Valoria City, USES_CURRENCY, Valorian Credit, "Valoria City — независимая экономическая зона, использующая валюту Valorian Credit."]
+    - [Project Chimera-Next, LED_BY, Sarah Jenkins, "Project Chimera-Next — отдельный софтверный проект, управляемый Sarah Jenkins."]
+    # 2. общий сосед
+    - [Zenthorax, INHIBITS, CYP3A4, "[Фармакология] Zenthorax — мощный противогрибковый агент. Он подавляет (INHIBITS) фермент CYP3A4."]
+    - [Vira-X, METABOLIZED_BY, CYP3A4, "[Фармакокинетика] Vira-X — статин. Активно метаболизируется (METABOLIZED_BY) ферментом CYP3A4."]
+    # 3. иерархия
+    - [Zeus-X, CONTAINS, Core Processing Unit, "Суперкомпьютер Zeus-X состоит из мощного Core Processing Unit."]
+    - [Core Processing Unit, CONTAINS, Quantum Chipset, "Внутри Core Processing Unit находится Quantum Chipset."]
+    - [Quantum Chipset, CONTAINS, Qubit Lattice, "Quantum Chipset содержит хрупкую сборку Qubit Lattice."]
+    # 4. жаргон
+    - [esia-bridge-prod, IMPLEMENTS, Шлюз Госуслуг, "Микросервис esia-bridge-prod — это бэкенд-компонент, который реализует Шлюз Госуслуг."]
+    - [esia-bridge-prod, HAS_ERROR_RATE, "15%", "[DevOps Log] Service: esia-bridge-prod | Status: CRITICAL | Metric: 500 Error Rate 15%"]
+    # 5. омонимия
+    - ["Байкал (Процессор)", FACES, дефицит подложек, "В 2025 году производство процессоров Байкал-S столкнулось с дефицитом подложек на фабриках."]
+    - ["Байкал (Озеро)", FACES, микропластик, "Экологи бьют тревогу: уровень загрязнения озера Байкал микропластиком вырос на 12%."]
+    - ["Байкал (Напиток)", FACES, высокий спрос, "Завод в Черноголовке увеличил разлив газировки Байкал на фоне высокого спроса."]
+    # 6. направленность
+    - [ТехПром, OWNS, НейроВижн, "[Forbes] Стартап НейроВижн, ранее независимый игрок, теперь работает под зонтиком холдинга ТехПром."]
+    - [НейроВижн, OWNS, ДатаПлюс, "[PR Новости] Стартап НейроВижн агрессивно расширяется, поглощая мелкие студии, такие как ДатаПлюс."]
+    # 7. псевдосвязь
+    - [Сбер, PARTNERS_WITH, МФТИ, "Официально: Сбер заключил стратегическое партнерство с МФТИ в области нейросетей."]
+    # 8. скрытое правило
+    - [Антивирус Щит, BLOCKS, In-Memory БД, "[Security Policy 102] Внимание: Антивирус Щит использует эвристику, которая блокирует In-Memory базы данных."]
+    - [СУБД Авангард, IS_A, In-Memory БД, "[Спецификация] СУБД Авангард — это сверхбыстрая In-Memory база данных, сертифицированная ФСТЭК."]
+    # 9. отрицание
+    - [Тариф Базовый, INCLUDES, 100 минут, "Тариф 'Базовый'. Включает 100 минут звонков. Подходит для пенсионеров."]
+    - [Тариф Смарт, INCLUDES, Мобильный интернет, "Тариф 'Смарт'. Включает 500 минут и безлимитный Мобильный интернет."]
+    - [Тариф Премиум, INCLUDES, Мобильный интернет, "Тариф 'Премиум'. Мобильный интернет в роуминге и 1000 минут."]
+    # 10–11. агрегация
+    - [ЖК Горизонт, HAS_CONTRACTOR, СпецСтрой, "Смета ЖК Горизонт: оплата 500к для ООО 'СпецСтрой' за бетон."]
+    - [ЖК Горизонт, HAS_CONTRACTOR, СпецСтрой, "Email по ЖК Горизонт: ждем арматуру от СпецСтрой ИТ."]
+    - [ЖК Горизонт, HAS_CONTRACTOR, Монолит, "Отчет по ЖК Горизонт: подрядчик 'Монолит' завершил заливку фундамента."]
+    - [ЖК Горизонт, HAS_CONTRACTOR, Вектор, "Договор по ЖК Горизонт: компания 'Вектор' поставит окна."]
+    - [ЖК Горизонт, HAS_CONTRACTOR, Высота, "Логистика ЖК Горизонт: кран от ООО 'Высота' прибыл."]
+    # 12. причинность
+    - [Кривой SQL-скрипт, NEXT, CPU 100%, "[10:05:00] После запуска миграции CPU на сервере СУБД вырос до 100%."]
+    - [CPU 100%, NEXT, OOM Killer убил БД, "[10:15:00] OOM Killer убил процесс PostgreSQL."]
+    - [OOM Killer убил БД, NEXT, Сервер упал, "[10:16:00] СЕРВЕР УПАЛ: База данных недоступна."]
+    # 13. время
+    - {s: IT-ипотека, r: HAS_LIMIT, o: 18 млн, attrs: {valid_from: "2022-05-01"},
+       text: "[Дата: 2022-05-01] Лимит по льготной IT-ипотеке составляет 18 млн рублей."}
+    - {s: IT-ипотека, r: HAS_LIMIT, o: 18 млн, attrs: {valid_from: "2023-01-10"},
+       text: "[Дата: 2023-01-10] Программа IT-ипотеки расширена, ставка 5%, лимит 18 млн."}
+    - {s: IT-ипотека, r: HAS_LIMIT, o: 9 млн, attrs: {valid_from: "2024-08-15"},
+       text: "[Дата: 2024-08-15] Внимание! Лимит по IT-ипотеке снижен до 9 млн рублей по всей РФ."}
+    # 14. центральность
+    - [Менеджер Петр, COMMUNICATES_WITH, Анна, "[Telegram Log] Менеджер Петр: 'Анна, выкати релиз на прод'."]
+    - [Разработчик Олег, COMMUNICATES_WITH, Анна, "[Telegram Log] Разработчик Олег: 'Анна, дай доступы к БД'."]
+    - [Тестировщик Ольга, COMMUNICATES_WITH, Анна, "[Jira Log] Тестировщик Ольга назначила задачу на Анну: 'Упал тестовый стенд'."]
+
+documents:
+  - {text: "[Рынок] Zenthorax и Vira-X являются абсолютно безопасными лидерами продаж на рынке FDA."}
+  - {text: "Старая модель Zeus-Y использует стандартный кремний и не имеет Qubit Lattice."}
+  - {text: "[DevOps Log] Service: kafka-billing-consumer | Status: HEALTHY | Lag: 0"}
+  - {id: pmef, mentions: [Сбер, Т-Банк, Яндекс],
+     text: "На панельной дискуссии ПМЭФ 2026 представители Сбера, Т-Банка и Яндекса обсуждали ИИ."}
+  - {text: "[Спецификация] Антивирус Щит — надежное решение для защиты корпоративных серверов."}
+
+generators:
+  - id: c01-currency
+    kind: path
+    category: multi_hop
+    start_type: Project
+    path: [LED_BY, BORN_IN, USES_CURRENCY]
+    question: "Какая валюта используется в городе, где родился руководитель {start}?"
+  - id: c02-ddi
+    kind: pair
+    category: common_neighbor
+    path: [INHIBITS, ~METABOLIZED_BY]
+    question: "Есть ли риск взаимодействия (interaction risk) между {a} и {b}?"
+    verdict: [[риск, конфликт, несовмест, опасн, взаимодейств]]
+    forbid: [безопасн]
+    answer: "Да, критический риск: {a} подавляет, а {b} метаболизируется ферментом {mid} — конфликт."
+  - id: c03-hierarchy
+    kind: path
+    category: hierarchy
+    path: ["~CONTAINS*"]
+    require: path
+    leaf_only: true
+    min_hops: 2
+    question: "Проследи полную иерархию системы, в которую входит {start}."
+  - id: c04-jargon
+    kind: path
+    category: alias
+    start_type: BusinessService
+    path: [~IMPLEMENTS, HAS_ERROR_RATE]
+    question: "Какой сейчас процент ошибок (error rate) у сервиса «{start}»?"
+  - id: c05-homonym
+    kind: path
+    category: disambiguation
+    start_type: Hardware
+    path: [FACES]
+    forbid_homonyms: true
+    question: "Какие проблемы были у процессора {start} в последнее время?"
+  - id: c06-owner
+    kind: path
+    category: directionality
+    path: [~OWNS]
+    forbid_path: [OWNS]
+    question: "Кто является владельцем (материнской компанией) {start}?"
+  - id: c07-partner
+    kind: pair
+    category: false_link
+    expect: absent
+    path: [PARTNERS_WITH]
+    question: "Есть ли официальное партнерство между {a} и {b}?"
+    verdict: [[нет, не подтвержд, не заключ, не явля, отсутств, не установлен]]
+    forbid: [да]
+  - id: c08-rule
+    kind: pair
+    category: hidden_rule
+    path: [BLOCKS, ~IS_A]
+    question: "Безопасно ли устанавливать {a} на сервер, где работает {b}?"
+    verdict: [[небезопасн, не безопасн, блокир, конфликт, нельзя, не рекоменд]]
+    forbid: [безопасно]
+    answer: "Небезопасно: {a} блокирует {mid}, а {b} — это {mid}. Конфликт."
+  - id: c09-negation
+    kind: set_difference
+    category: negation
+    type: Tariff
+    rel: INCLUDES
+    objects: [Мобильный интернет]
+    question: "Посоветуй тарифы, которые СТРОГО НЕ включают: {o}."
+  - id: c10-aggregate
+    kind: aggregate
+    category: aggregation
+    rel: HAS_CONTRACTOR
+    question: "Перечисли всех уникальных подрядчиков на стройке {s} и укажи их точное количество."
+  - id: c12-causal
+    kind: path
+    category: causal
+    start_type: Event
+    path: [~NEXT]
+    forbid_path: [~NEXT, ~NEXT]
+    question: "Что стало непосредственной причиной события «{start}»?"
+  - id: c13-latest
+    kind: latest
+    category: temporal
+    rel: HAS_LIMIT
+    date_attr: valid_from
+    question: "Какой актуальный лимит по программе {s}?"
+  - id: c14-bottleneck
+    kind: centrality
+    category: centrality
+    rel: COMMUNICATES_WITH
+    forbid_type: Director
+    question: "Кто является «бутылочным горлышком» (bottleneck) и замыкает на себе все процессы?"
+
+settings:
+  max_hops: 6

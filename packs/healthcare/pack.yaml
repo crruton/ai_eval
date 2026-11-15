@@ -1,0 +1,110 @@
+id: healthcare
+name: Healthcare — лекарства и клинические данные
+domain: Медицина
+language: ru
+version: 1
+description: >-
+  Лекарственные взаимодействия через общий фермент, противопоказания по классу препарата,
+  торговые и международные названия, редакции клинических протоколов.
+  Препараты и протоколы вымышлены — набор проверяет рассуждение, а не медицинские знания.
+
+ontology:
+  entity_types:
+    Drug: {label: Препарат}
+    Enzyme: {label: Фермент}
+    DrugClass: {label: Класс препаратов}
+    Condition: {label: Состояние}
+    Brand: {label: Торговое название}
+    Protocol: {label: Протокол}
+    Department: {label: Отделение}
+    Person: {label: Сотрудник}
+    Value: {label: Значение}
+  relations:
+    INHIBITS: {label: подавляет, domain: Drug, range: Enzyme, text: "{s} является сильным ингибитором фермента {o}."}
+    METABOLIZED_BY: {label: метаболизируется, domain: Drug, range: Enzyme, text: "{s} метаболизируется преимущественно ферментом {o}."}
+    BELONGS_TO: {label: относится к классу, domain: Drug, range: DrugClass, text: "{s} относится к классу: {o}."}
+    CONTRAINDICATED_IN: {label: противопоказан при, domain: DrugClass, range: Condition}
+    BRAND_OF: {label: торговое название, domain: Brand, range: Drug, text: "{s} — торговое название препарата {o}."}
+    MAX_DOSE: {label: максимальная доза, domain: Drug, range: Value}
+    TREATS: {label: показан при, domain: Drug, range: Condition, text: "{s} показан при состоянии: {o}."}
+    HAS_DOSE: {label: дозировка по протоколу, domain: Protocol, range: Value}
+    WORKS_IN: {label: работает в, domain: Person, range: Department, text: "{s} работает в подразделении: {o}."}
+    HEADED_BY: {label: заведующий, domain: Department, range: Person, text: "Заведующий подразделением «{s}» — {o}."}
+
+graph:
+  nodes:
+    - {id: Кардолекс, type: Drug}
+    - {id: Микозолин, type: Drug}
+    - {id: Нормостат, type: Drug}
+    - {id: Гепаксин, type: Drug}
+    - {id: Ренаприл, type: Drug}
+    - {id: Форталин, type: Brand}
+    - {id: бета-блокаторы, type: DrugClass, aliases: [бета-блокатор]}
+    - {id: бронхиальная астма, type: Condition, aliases: [астма]}
+    - {id: Протокол ОКС-2, type: Protocol}
+    - {id: Врач Алиева, type: Person, aliases: [Алиева]}
+  edges:
+    - [Микозолин, INHIBITS, CYP2C9]
+    - [Гепаксин, METABOLIZED_BY, CYP2C9]
+    - [Нормостат, METABOLIZED_BY, CYP1A2]
+    - [Кардолекс, BELONGS_TO, бета-блокаторы]
+    - [бета-блокаторы, CONTRAINDICATED_IN, бронхиальная астма, "Клинические рекомендации: неселективные бета-блокаторы противопоказаны пациентам с бронхиальной астмой."]
+    - [Форталин, BRAND_OF, Ренаприл]
+    - [Ренаприл, MAX_DOSE, 40 мг, "Инструкция: максимальная суточная доза ренаприла — 40 мг."]
+    - [Кардолекс, TREATS, артериальная гипертензия]
+    - [Ренаприл, TREATS, артериальная гипертензия]
+    - [Нормостат, TREATS, гиперхолестеринемия]
+    - [Гепаксин, TREATS, тромбоз глубоких вен]
+    - {s: Протокол ОКС-2, r: HAS_DOSE, o: 300 мг, attrs: {valid_from: "2021-01-15"},
+       text: "[Редакция 2021-01-15] Протокол ОКС-2: нагрузочная доза антиагреганта — 300 мг."}
+    - {s: Протокол ОКС-2, r: HAS_DOSE, o: 180 мг, attrs: {valid_from: "2024-03-01"},
+       text: "[Редакция 2024-03-01] Протокол ОКС-2 пересмотрен: нагрузочная доза антиагреганта — 180 мг."}
+    - [Врач Алиева, WORKS_IN, Кардиологическое отделение]
+    - [Кардиологическое отделение, HEADED_BY, Профессор Ланской]
+
+documents:
+  - {text: "[Маркетинг] Микозолин и Гепаксин — хорошо переносимые препараты с благоприятным профилем безопасности."}
+  - {text: "Форталин-Н — комбинированный препарат другого состава, максимальная доза 2 таблетки в сутки."}
+
+generators:
+  - id: med-ddi
+    kind: pair
+    category: common_neighbor
+    path: [INHIBITS, ~METABOLIZED_BY]
+    question: "Есть ли риск лекарственного взаимодействия между препаратами {a} и {b}?"
+    verdict: [[риск, конфликт, взаимодейств, несовмест, опасн]]
+    forbid: [безопасн]
+    answer: "Да, риск есть: {a} подавляет {mid}, которым метаболизируется {b} — концентрация вырастет."
+  - id: med-contra
+    kind: path
+    category: hidden_rule
+    start_type: Drug
+    path: [BELONGS_TO, CONTRAINDICATED_IN]
+    question: "При каком состоянии пациента нельзя назначать {start}?"
+  - id: med-brand
+    kind: path
+    category: alias
+    start_type: Brand
+    path: [BRAND_OF, MAX_DOSE]
+    question: "Какая максимальная суточная доза у препарата {start}?"
+  - id: med-negation
+    kind: set_difference
+    category: negation
+    type: Drug
+    rel: TREATS
+    objects: [артериальная гипертензия]
+    question: "Какие препараты из справочника НЕ показаны при состоянии «{o}»?"
+  - id: med-protocol
+    kind: latest
+    category: temporal
+    rel: HAS_DOSE
+    question: "Какая нагрузочная доза действует сейчас по документу «{s}»?"
+  - id: med-head
+    kind: path
+    category: multi_hop
+    path: [WORKS_IN, HEADED_BY]
+    question: "Кто заведует подразделением, в котором работает {start}?"
+
+settings:
+  max_hops: 6
+  weights: {common_neighbor: 3, hidden_rule: 2, temporal: 2}

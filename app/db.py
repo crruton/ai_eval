@@ -1,0 +1,100 @@
+"""Хранилище: SQLite, одно соединение на поток, схема создаётся при старте."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT,
+  is_guest INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL,
+  created_at REAL NOT NULL, last_used_at REAL);
+CREATE TABLE IF NOT EXISTS custom_packs (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pack_id TEXT NOT NULL, source TEXT NOT NULL, created_at REAL NOT NULL,
+  UNIQUE(user_id, pack_id));
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, pack_id TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}',
+  overlay TEXT NOT NULL DEFAULT '{}', overlay_text TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS targets (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, kind TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, target_id TEXT, target_name TEXT NOT NULL, target_kind TEXT NOT NULL,
+  status TEXT NOT NULL, error TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
+  suite TEXT NOT NULL, summary TEXT, share_token TEXT UNIQUE,
+  created_at REAL NOT NULL, started_at REAL, finished_at REAL);
+CREATE INDEX IF NOT EXISTS runs_by_project ON runs(project_id, created_at);
+CREATE INDEX IF NOT EXISTS runs_by_status ON runs(status, created_at);
+CREATE TABLE IF NOT EXISTS results (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL,
+  category TEXT NOT NULL, hops INTEGER NOT NULL, question TEXT NOT NULL,
+  answer TEXT, contexts TEXT, latency_ms REAL, error TEXT, score TEXT NOT NULL,
+  passed INTEGER NOT NULL, PRIMARY KEY (run_id, case_id));
+"""
+
+
+class DB:
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._lock = threading.Lock()  # SQLite пишет по одному: сериализуем записи сами
+        with self._lock:
+            self.conn.executescript(SCHEMA)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = c
+        return c
+
+    def q(self, sql: str, *args) -> list[sqlite3.Row]:
+        return self.conn.execute(sql, args).fetchall()
+
+    def one(self, sql: str, *args) -> sqlite3.Row | None:
+        return self.conn.execute(sql, args).fetchone()
+
+    def x(self, sql: str, *args) -> int:
+        with self._lock:
+            return self.conn.execute(sql, args).rowcount
+
+    def many(self, sql: str, rows: list[tuple]) -> None:
+        with self._lock:
+            self.conn.executemany(sql, rows)
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:16]
+
+
+def now() -> float:
+    return time.time()
+
+
+def dumps(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def loads(text: str | None, default=None):
+    return json.loads(text) if text else default

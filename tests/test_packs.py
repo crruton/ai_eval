@@ -1,0 +1,121 @@
+import copy
+
+import pytest
+import yaml
+
+from app.connectors import GraphDemo, NaiveDemo
+from app.packs import Pack, PackError, parse_overlay, validate
+from app.scoring import score_case, summarize
+
+
+def by_cat(suite):
+    out = {}
+    for c in suite["cases"]:
+        out.setdefault(c["category"], []).append(c)
+    return out
+
+
+def test_all_builtin_packs_load(registry):
+    assert set(registry.builtin) == {"core", "industrial", "legal", "healthcare", "finance"}
+    for pack in registry.builtin.values():
+        meta = pack.meta()
+        assert meta["cases"] >= 6 and meta["documents"] > 0
+
+
+def test_core_covers_all_13_categories_with_notebook_answers(registry):
+    cats = by_cat(registry.get("core").suite())
+    assert len(cats) == 13
+    gold = {c: [x["gold_answer"] for x in v] for c, v in cats.items()}
+    assert gold["multi_hop"] == ["Valorian Credit"]
+    assert gold["hierarchy"] == ["Qubit Lattice → Quantum Chipset → Core Processing Unit → Zeus-X"]
+    assert gold["alias"] == ["15%"]
+    assert gold["negation"] == ["Тариф Базовый"]
+    assert gold["aggregation"][0].startswith("4:")
+    assert gold["temporal"][0].startswith("9 млн")
+    assert gold["centrality"][0].startswith("Анна")
+    owner = next(c for c in cats["directionality"] if "НейроВижн" in c["question"])
+    assert owner["gold_answer"] == "ТехПром" and [f["label"] for f in owner["forbidden"]] == ["ДатаПлюс"]
+    homonym = cats["disambiguation"][0]
+    assert {f["label"] for f in homonym["forbidden"]} == {"микропластик", "высокий спрос"}
+
+
+def test_generation_is_deterministic(registry):
+    pack = registry.get("industrial")
+    assert pack.suite() == pack.suite()
+
+
+@pytest.mark.parametrize("pack_id", ["core", "industrial", "legal", "healthcare", "finance"])
+def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
+    """Эталонный ответ обязан проходить собственную проверку — иначе кейс нерешаем."""
+    suite = registry.get(pack_id).suite()
+    demo = GraphDemo(suite["documents"])
+    docs = {d["id"]: d["text"] for d in suite["documents"]}
+    for case in suite["cases"]:
+        reply = demo.ask(case)
+        score = score_case(case, reply["answer"], reply["contexts"], suite["settings"], docs)
+        assert score["passed"], (case["id"], case["question"], score)
+        assert score["context_recall"] in (None, 1.0)
+
+
+@pytest.mark.parametrize("pack_id", ["core", "industrial", "legal"])
+def test_naive_rag_is_clearly_worse_than_graph(registry, pack_id):
+    suite = registry.get(pack_id).suite()
+    demo = NaiveDemo(suite["documents"], top_k=2)
+    docs = {d["id"]: d["text"] for d in suite["documents"]}
+    rows = []
+    for case in suite["cases"]:
+        reply = demo.ask(case)
+        rows.append({"category": case["category"], "hops": case["hops"], "latency_ms": 1, "error": None,
+                     **score_case(case, reply["answer"], reply["contexts"], suite["settings"], docs)})
+    summary = summarize(rows, suite["settings"])
+    assert 0 < summary["pass_rate"] < 0.7, summary["pass_rate"]
+    assert summary["failures"], "у наивного RAG должны быть провальные категории"
+
+
+def test_settings_change_the_suite(registry):
+    pack = registry.get("industrial")
+    full = pack.suite()
+    assert len(pack.suite({"disabled_categories": ["multi_hop", "causal"]})["cases"]) < len(full["cases"])
+    shallow = pack.suite({"max_hops": 1})
+    assert all(c["hops"] == 1 for c in shallow["cases"]) and shallow["cases"]
+    limited = by_cat(pack.suite({"per_category_limit": 1}))
+    assert all(len(v) == 1 for v in limited.values())
+
+
+def test_extension_triples_create_new_cases(registry):
+    pack = registry.get("industrial")
+    overlay, errs = parse_overlay(
+        pack,
+        aliases_text="ГПА-16 = агрегат шестнадцатый",
+        triples_text="Насос Н-30; MAINTAINED_BY; Бригада РМЦ-9\nБригада РМЦ-9; LED_BY; Мастер Белов")
+    assert errs == []
+    before, after = pack.suite(), pack.suite(overlay=overlay)
+    new = [c for c in after["cases"] if c["id"] not in {x["id"] for x in before["cases"]}]
+    assert [c["gold_answer"] for c in new] == ["Мастер Белов"]
+    assert len(after["documents"]) == len(before["documents"]) + 2
+    agg = next(c for c in after["cases"] if c["category"] == "aggregation")
+    assert agg["question"].count("ГПА-16") == 1
+
+
+def test_extension_errors_point_to_the_line(registry):
+    _, errs = parse_overlay(registry.get("industrial"), "Нет такого = x", "a; UNKNOWN; b\nтолько два; поля")
+    assert len(errs) == 3 and "строка 1" in errs[0] and "UNKNOWN" in errs[1] and "строка 2" in errs[2]
+
+
+def test_validation_reports_paths(registry):
+    raw = copy.deepcopy(registry.get("core").raw)
+    raw["graph"]["edges"].append(["A", "NO_SUCH", "B"])
+    raw["generators"][0]["category"] = "bogus"
+    del raw["generators"][1]["question"]
+    errs = validate(raw)
+    assert any("NO_SUCH" in e and "graph.edges" in e for e in errs)
+    assert any("generators[0].category" in e for e in errs)
+    assert any("generators[1].question" in e for e in errs)
+    with pytest.raises(PackError):
+        Pack(raw)
+
+
+def test_template_is_a_valid_pack():
+    raw = yaml.safe_load(open("packs/template.yaml", encoding="utf-8"))
+    suite = Pack(raw, builtin=False).suite()
+    assert {c["category"] for c in suite["cases"]} == {"multi_hop", "negation"}

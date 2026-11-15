@@ -33,3 +33,10 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# AI Eval service
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+deploy/.env

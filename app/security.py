@@ -1,0 +1,99 @@
+"""Пароли, токены, шифрование секретов подключений, защита от SSRF."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import secrets
+import socket
+import time
+from collections import defaultdict, deque
+from urllib.parse import urlparse
+
+from cryptography.fernet import Fernet, InvalidToken
+
+
+# --- пароли ---------------------------------------------------------------
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return "scrypt$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(digest).decode()
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    try:
+        _, salt, digest = (stored or "").split("$")
+        actual = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=2 ** 14, r=8, p=1, dklen=32)
+        return hmac.compare_digest(actual, base64.b64decode(digest))
+    except (ValueError, TypeError):
+        return False
+
+
+# --- токены ---------------------------------------------------------------
+def new_token(prefix: str = "") -> str:
+    return prefix + secrets.token_urlsafe(32)
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+# --- шифрование секретов --------------------------------------------------
+class SecretBox:
+    """Заголовки авторизации чужих RAG хранятся только в зашифрованном виде."""
+
+    def __init__(self, key: str):
+        self._fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
+
+    def seal(self, text: str) -> str:
+        return self._fernet.encrypt(text.encode()).decode()
+
+    def open(self, blob: str) -> str:
+        try:
+            return self._fernet.decrypt(blob.encode()).decode()
+        except InvalidToken as ex:
+            raise ValueError("секрет не расшифровывается: изменился SECRET_KEY") from ex
+
+
+# --- SSRF -----------------------------------------------------------------
+class UnsafeURL(ValueError):
+    pass
+
+
+def check_url(url: str, allow_private: bool) -> None:
+    """Сервис ходит по адресу, который ввёл пользователь, — проверяем, куда именно."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise UnsafeURL("нужен адрес вида https://host/path")
+    if allow_private:
+        return
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                   type=socket.SOCK_STREAM)
+    except socket.gaierror as ex:
+        raise UnsafeURL(f"не удалось разрешить имя {parsed.hostname}") from ex
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified):
+            raise UnsafeURL("адрес ведёт во внутреннюю сеть — такие подключения запрещены. "
+                            "В self-hosted установке их можно разрешить флагом ALLOW_PRIVATE_TARGETS=true")
+
+
+# --- ограничение частоты --------------------------------------------------
+class RateLimiter:
+    """Скользящее окно в памяти процесса: достаточно для одного экземпляра."""
+
+    def __init__(self):
+        self._hits: dict[str, deque] = defaultdict(deque)
+
+    def allow(self, key: str, limit: int, window: float) -> bool:
+        now = time.monotonic()
+        q = self._hits[key]
+        while q and now - q[0] > window:
+            q.popleft()
+        if len(q) >= limit:
+            return False
+        q.append(now)
+        return True

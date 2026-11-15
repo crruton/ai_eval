@@ -1,0 +1,267 @@
+id: industrial
+name: Industrial — производство и ТОиР
+domain: Промышленность
+language: ru
+version: 1
+description: >-
+  Нефтепереработка и компрессорные станции: состав оборудования, теги АСУ ТП, технологические
+  потоки, совместимость материалов, хронология инцидентов, уставки и подрядчики ремонта.
+  Все объекты вымышлены.
+
+ontology:
+  entity_types:
+    Unit: {label: Установка / цех}
+    Equipment: {label: Оборудование}
+    Pump: {label: Насос}
+    Compressor: {label: Компрессор}
+    Column: {label: Колонна}
+    Part: {label: Деталь}
+    Tag: {label: Тег АСУ ТП}
+    Team: {label: Бригада}
+    Person: {label: Сотрудник}
+    Chief: {label: Руководитель}
+    Vendor: {label: Поставщик / подрядчик}
+    Material: {label: Материал}
+    Medium: {label: Рабочая среда}
+    Feeder: {label: Фидер}
+    Event: {label: Событие}
+    Value: {label: Значение}
+  relations:
+    CONTAINS: {label: содержит, text: "В состав «{s}» входит «{o}»."}
+    MAINTAINED_BY: {label: обслуживает, range: Team, text: "Техническое обслуживание «{s}» закреплено за подразделением «{o}»."}
+    LED_BY: {label: руководитель, domain: Team, range: Person, text: "Подразделением «{s}» руководит {o}."}
+    HAS_PERMIT: {label: допуск, domain: Person, range: Value, text: "{o} — группа допуска по электробезопасности, присвоенная сотруднику: {s}."}
+    SUPPLIED_BY: {label: поставщик, range: Vendor, text: "Изготовитель и поставщик изделия «{s}» — {o}."}
+    LOCATED_IN: {label: расположен в, domain: Vendor, range: Value, text: "Производственная площадка компании {s} находится в городе {o}."}
+    TAG_OF: {label: тег объекта, domain: Tag, text: "Справочник КИП: позиция {s} установлена на объекте «{o}»."}
+    HAS_READING: {label: показание, domain: Tag, range: Value}
+    FEEDS: {label: подаёт в, text: "По технологической схеме продукт из «{s}» поступает в «{o}»."}
+    MADE_OF: {label: материал, range: Material, text: "Паспорт изделия «{s}»: материал уплотнительных элементов — {o}."}
+    DEGRADES: {label: разрушает, domain: Medium, range: Material}
+    POWERED_BY: {label: питание от, range: Feeder, text: "Схема электроснабжения: «{s}» запитан от «{o}»."}
+    HAS_FEATURE: {label: исполнение, domain: Pump, range: Value}
+    REPAIRED_BY: {label: ремонтировал, range: Vendor}
+    NEXT: {label: привело к, domain: Event, range: Event}
+    HAS_SETPOINT: {label: уставка, range: Value}
+    HAS_FAULT: {label: неисправность, range: Value}
+    REPORTS_TO: {label: обращается к, domain: Person, range: Person}
+    HAS_CONTRACT: {label: договор с, range: Vendor}
+
+graph:
+  nodes:
+    - {id: Установка АВТ-6, type: Unit, aliases: [АВТ-6]}
+    - {id: Блок атмосферной перегонки, type: Unit}
+    - {id: Насос Н-12, type: Pump, aliases: [Н-12]}
+    - {id: Насос Н-14, type: Pump, aliases: [Н-14]}
+    - {id: Насос Н-21, type: Pump, aliases: [Н-21]}
+    - {id: Торцевое уплотнение ТУ-45, type: Part, aliases: [ТУ-45]}
+    - {id: Компрессорный цех №2, type: Unit, aliases: [КЦ-2]}
+    - {id: ГПА-16, type: Compressor, aliases: [газоперекачивающий агрегат ГПА-16]}
+    - {id: Турбина НК-16СТ, type: Equipment, aliases: [НК-16СТ]}
+    - {id: Опорный подшипник ОП-7, type: Part, aliases: [ОП-7]}
+    - {id: "К-1 (колонна)", name: К-1, type: Column}
+    - {id: "К-1 (компрессор)", name: К-1, type: Compressor}
+    - {id: Теплообменник Т-3, type: Equipment, aliases: [Т-3]}
+    - {id: Печь П-1, type: Equipment, aliases: [П-1]}
+    - {id: EPDM, type: Material, aliases: [этилен-пропиленовый каучук]}
+    - {id: Керосиновая фракция, type: Medium, aliases: [керосин]}
+    - {id: Фидер Ф-3, type: Feeder, aliases: [Ф-3]}
+    - {id: УралТурбоСервис, type: Vendor, aliases: [ООО УралТурбоСервис, УТС]}
+    - {id: НПЗ Восток, type: Unit}
+    - {id: ТурбоМаш, type: Vendor}
+    - {id: Гидропривод, type: Vendor}
+    - {id: Главный инженер Соколов, type: Chief, aliases: [Соколов],
+       attrs: {scope: смена А, text: "Приказ: главный инженер Соколов отвечает за все решения по пуску и останову оборудования смены А."}}
+    - {id: Диспетчер Громова, type: Person, aliases: [Громова]}
+    - {id: Оператор Ильин, type: Person, aliases: [Ильин]}
+    - {id: Машинист Юсупов, type: Person, aliases: [Юсупов]}
+    - {id: Слесарь Дёмин, type: Person, aliases: [Демин]}
+    - {id: Засорение фильтра Ф-2, type: Event, aliases: [засорение фильтра, фильтр Ф-2]}
+    - {id: Падение давления на всасе, type: Event, aliases: [давление на всасе, падение давления]}
+    - {id: Кавитация насоса, type: Event, aliases: [кавитация]}
+    - {id: Разрушение торцевого уплотнения, type: Event, aliases: [разрушение уплотнения]}
+    - {id: Утечка продукта, type: Event, aliases: [утечка]}
+  edges:
+    # состав оборудования
+    - [Установка АВТ-6, CONTAINS, Блок атмосферной перегонки]
+    - [Блок атмосферной перегонки, CONTAINS, Насос Н-12]
+    - [Насос Н-12, CONTAINS, Торцевое уплотнение ТУ-45]
+    - [Компрессорный цех №2, CONTAINS, ГПА-16]
+    - [ГПА-16, CONTAINS, Турбина НК-16СТ]
+    - [Турбина НК-16СТ, CONTAINS, Опорный подшипник ОП-7]
+    # обслуживание и люди
+    - [Насос Н-12, MAINTAINED_BY, Бригада РМЦ-3]
+    - [ГПА-16, MAINTAINED_BY, Участок ГКС-1]
+    - [Бригада РМЦ-3, LED_BY, Мастер Корнеев]
+    - [Участок ГКС-1, LED_BY, Мастер Фаттахов]
+    - [Мастер Корнеев, HAS_PERMIT, IV группа]
+    - [Мастер Фаттахов, HAS_PERMIT, V группа]
+    # поставщики
+    - [Торцевое уплотнение ТУ-45, SUPPLIED_BY, Гидропривод]
+    - [Турбина НК-16СТ, SUPPLIED_BY, ТурбоМаш]
+    - [Гидропривод, LOCATED_IN, Пенза]
+    - [ТурбоМаш, LOCATED_IN, Самара]
+    # теги и показания
+    - [VT-1207, TAG_OF, Насос Н-12]
+    - [VT-1207, HAS_READING, "11,2 мм/с", "[SCADA 14:02] VT-1207 | вибрация | 11,2 мм/с | статус: АВАРИЯ"]
+    - [PT-0931, TAG_OF, ГПА-16]
+    - [PT-0931, HAS_READING, "7,4 МПа", "[SCADA 14:02] PT-0931 | давление нагнетания | 7,4 МПа | статус: НОРМА"]
+    # технологические потоки
+    - ["К-1 (колонна)", FEEDS, Насос Н-12, "По технологической схеме кубовый продукт колонны К-1 поступает на приём насоса Н-12."]
+    - [Насос Н-12, FEEDS, Теплообменник Т-3]
+    - [Теплообменник Т-3, FEEDS, Печь П-1]
+    # совместимость материалов
+    - [Торцевое уплотнение ТУ-45, MADE_OF, EPDM]
+    - [Керосиновая фракция, DEGRADES, EPDM, "Таблица химической стойкости: EPDM нестоек к нефтепродуктам; керосиновая фракция вызывает набухание и разрушение EPDM."]
+    # общая точка отказа
+    - [Насос Н-12, POWERED_BY, Фидер Ф-3]
+    - [Насос Н-14, POWERED_BY, Фидер Ф-3, "Схема электроснабжения: резервный насос Н-14 запитан от фидера Ф-3."]
+    - [Насос Н-21, POWERED_BY, Фидер Ф-5]
+    # исполнение
+    - [Насос Н-12, HAS_FEATURE, взрывозащита, "Паспорт: насос Н-12, исполнение взрывозащищённое (взрывозащита 1ExdIIBT4)."]
+    - [Насос Н-14, HAS_FEATURE, взрывозащита, "Паспорт: насос Н-14, взрывозащита 1ExdIIBT4, резервный."]
+    - [Насос Н-21, HAS_FEATURE, общепромышленное исполнение, "Паспорт: насос Н-21, общепромышленное исполнение, установлен в насосной оборотной воды."]
+    # подрядчики ремонта (разные написания одной компании)
+    - [ГПА-16, REPAIRED_BY, УралТурбоСервис, "Акт 2023-04: капитальный ремонт ГПА-16 выполнен ООО «УралТурбоСервис»."]
+    - [ГПА-16, REPAIRED_BY, УралТурбоСервис, "Письмо: по ГПА-16 ждём запчасти от УТС до конца месяца."]
+    - [ГПА-16, REPAIRED_BY, ТурбоМаш, "Акт 2024-02: балансировку ротора ГПА-16 провёл ТурбоМаш."]
+    - [ГПА-16, REPAIRED_BY, Газмонтаж, "Наряд-допуск: замена обвязки ГПА-16, исполнитель — Газмонтаж."]
+    - [ГПА-16, REPAIRED_BY, Диагностика-Центр, "Отчёт: вибродиагностику ГПА-16 выполнила компания «Диагностика-Центр»."]
+    # хронология инцидента
+    - [Засорение фильтра Ф-2, NEXT, Падение давления на всасе, "[02:10] Из-за засорения фильтра Ф-2 зафиксировано падение давления на всасе насоса."]
+    - [Падение давления на всасе, NEXT, Кавитация насоса, "[02:25] При низком давлении на всасе началась кавитация насоса."]
+    - [Кавитация насоса, NEXT, Разрушение торцевого уплотнения, "[02:40] Кавитация привела к разрушению торцевого уплотнения."]
+    - [Разрушение торцевого уплотнения, NEXT, Утечка продукта, "[02:44] АВАРИЯ: после разрушения уплотнения началась утечка продукта, насос остановлен."]
+    # уставки по времени
+    - {s: Насос Н-12, r: HAS_SETPOINT, o: "7,1 мм/с", attrs: {valid_from: "2021-03-01"},
+       text: "[Ред. 2021-03-01] Аварийная уставка вибрации насоса Н-12: 7,1 мм/с."}
+    - {s: Насос Н-12, r: HAS_SETPOINT, o: "4,5 мм/с", attrs: {valid_from: "2024-06-10"},
+       text: "[Ред. 2024-06-10] После модернизации аварийная уставка вибрации насоса Н-12 снижена до 4,5 мм/с."}
+    # омонимия
+    - ["К-1 (компрессор)", HAS_FAULT, помпаж, "Журнал дефектов: на компрессоре К-1 зафиксирован помпаж при пуске."]
+    - ["К-1 (колонна)", HAS_FAULT, коррозия тарелок, "Журнал дефектов: в колонне К-1 выявлена коррозия тарелок в верхней секции."]
+    # сеть обращений в смене
+    - {s: Оператор Ильин, r: REPORTS_TO, o: Диспетчер Громова, attrs: {scope: смена А},
+       text: "[Журнал смены А] Оператор Ильин — Громовой: 'прошу разрешить переключение насосов'."}
+    - {s: Машинист Юсупов, r: REPORTS_TO, o: Диспетчер Громова, attrs: {scope: смена А},
+       text: "[Журнал смены А] Машинист Юсупов — Громовой: 'агрегат к пуску готов, жду команду'."}
+    - {s: Слесарь Дёмин, r: REPORTS_TO, o: Диспетчер Громова, attrs: {scope: смена А},
+       text: "[Журнал смены А] Слесарь Дёмин — Громовой: 'нужен наряд-допуск на вскрытие'."}
+    # договоры
+    - [НПЗ Восток, HAS_CONTRACT, Гидропривод, "Заключён договор поставки между НПЗ Восток и компанией Гидропривод на 2025 год."]
+
+documents:
+  - {text: "Насос Н-12Б списан в 2019 году и в состав установки АВТ-6 не входит."}
+  - {text: "[SCADA 14:02] VT-1307 | вибрация | 2,1 мм/с | статус: НОРМА"}
+  - {text: "Фторкаучук (FKM) стоек к нефтепродуктам и рекомендован для уплотнений на светлых фракциях."}
+  - {id: tender, mentions: [НПЗ Восток, ТурбоМаш],
+     text: "В отраслевой выставке приняли участие НПЗ Восток, ТурбоМаш и другие компании; обсуждались перспективы сотрудничества."}
+
+generators:
+  - id: ind-hierarchy
+    kind: path
+    category: hierarchy
+    path: ["~CONTAINS*"]
+    require: path
+    leaf_only: true
+    min_hops: 2
+    question: "Восстанови полную цепочку вхождения: в состав чего входит «{start}» вплоть до установки или цеха?"
+  - id: ind-foreman
+    kind: path
+    category: multi_hop
+    path: [MAINTAINED_BY, LED_BY]
+    question: "Кто руководит подразделением, которое обслуживает «{start}»?"
+  - id: ind-permit
+    kind: path
+    category: multi_hop
+    path: [MAINTAINED_BY, LED_BY, HAS_PERMIT]
+    question: "Какая группа допуска по электробезопасности у руководителя подразделения, обслуживающего «{start}»?"
+  - id: ind-vendor-city
+    kind: path
+    category: multi_hop
+    path: [CONTAINS, SUPPLIED_BY, LOCATED_IN]
+    question: "В каком городе находится изготовитель комплектующих, входящих в «{start}»?"
+  - id: ind-tag
+    kind: path
+    category: alias
+    path: [~TAG_OF, HAS_READING]
+    question: "Какое сейчас показание датчика на объекте «{start}»?"
+  - id: ind-flow
+    kind: path
+    category: directionality
+    path: [~FEEDS]
+    forbid_path: [FEEDS]
+    question: "Из какого аппарата продукт поступает в «{start}»?"
+  - id: ind-material
+    kind: pair
+    category: hidden_rule
+    path: [DEGRADES, ~MADE_OF]
+    question: "Допустимо ли применять изделие «{b}» в контакте со средой «{a}»?"
+    verdict: [[недопустим, не допуска, нельзя, нестоек, разруш, не рекоменд, набух]]
+    forbid: [допустимо]
+    answer: "Недопустимо: «{a}» разрушает {mid}, а уплотнения изделия «{b}» выполнены из {mid}."
+  - id: ind-feeder
+    kind: pair
+    category: common_neighbor
+    path: [POWERED_BY, ~POWERED_BY]
+    symmetric: true
+    question: "Есть ли общая точка отказа по электроснабжению у «{a}» и «{b}»?"
+    verdict: [[да, есть, общ, один и тот же, одного]]
+    forbid: [независим]
+    answer: "Да: оба запитаны от «{mid}» — это общая точка отказа."
+  - id: ind-exproof
+    kind: set_difference
+    category: negation
+    type: Pump
+    rel: HAS_FEATURE
+    objects: [взрывозащита]
+    question: "Какие насосы НЕ имеют исполнения «{o}»?"
+  - id: ind-contractors
+    kind: aggregate
+    category: aggregation
+    rel: REPAIRED_BY
+    question: "Перечисли все уникальные организации, выполнявшие работы на «{s}», и укажи их точное количество."
+  - id: ind-incident
+    kind: path
+    category: causal
+    start_type: Event
+    path: [~NEXT]
+    forbid_path: [~NEXT, ~NEXT]
+    question: "Что непосредственно предшествовало событию «{start}» в хронологии инцидента?"
+  - id: ind-root
+    kind: path
+    category: causal
+    only: [Утечка продукта]
+    path: ["~NEXT*"]
+    question: "Какова первопричина события «{start}»?"
+  - id: ind-setpoint
+    kind: latest
+    category: temporal
+    rel: HAS_SETPOINT
+    question: "Какая аварийная уставка вибрации действует сейчас для «{s}»?"
+  - id: ind-homonym
+    kind: path
+    category: disambiguation
+    start_type: Compressor
+    path: [HAS_FAULT]
+    forbid_homonyms: true
+    question: "Какая неисправность зафиксирована на компрессоре {start}?"
+  - id: ind-hub
+    kind: centrality
+    category: centrality
+    rel: REPORTS_TO
+    scope_attr: scope
+    forbid_type: Chief
+    question: "Через кого фактически проходят все оперативные решения ({scope})? Кто «узкое место»?"
+  - id: ind-contract
+    kind: pair
+    category: false_link
+    expect: absent
+    path: [HAS_CONTRACT]
+    question: "Есть ли действующий договор поставки между «{a}» и «{b}»?"
+    verdict: [[нет, не подтвержд, не заключ, отсутств, не установлен, сведений нет]]
+    forbid: [да]
+
+settings:
+  max_hops: 6
+  weights: {hierarchy: 2, causal: 2, hidden_rule: 2}
