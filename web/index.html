@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Eval — графовое тестирование RAG</title>
+<meta name="description" content="Подключите свой RAG и узнайте, на каких типах рассуждений он ошибается: цепочки, иерархии, отрицание, агрегация, время. Доменные пакеты для промышленности, права, медицины и финансов.">
+<meta name="theme-color" content="#256abf">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar"><div class="in">
+  <a class="brand" href="/"><img src="/static/icon.svg" width="22" height="22" alt="">AI Eval</a>
+  <nav class="nav" aria-label="Разделы"><a href="#how">Как это работает</a><a href="#domains">Домены</a><a href="#embed">Встраивание</a><a href="/v1/docs">API</a></nav>
+  <button class="btn ghost sm" id="theme" type="button" aria-label="Переключить тему">Тема</button>
+  <a class="btn sm" href="/app#/login">Войти</a>
+</div></header>
+<main>
+  <section class="hero">
+    <div>
+      <h1>Узнайте, где ваш RAG ошибается — и почему</h1>
+      <p class="lead">Подключите свой RAG и проверьте его вопросами, ответ на которые требует рассуждения по графу знаний: цепочки связей, иерархии, отрицание, агрегация, версии во времени. Эталон вычисляется по графу, а не пишется руками.</p>
+      <div class="row">
+        <a class="btn primary lg" href="/app#/start">Попробовать без регистрации</a>
+        <a class="btn lg" href="/app#/new">Подключить свой RAG</a>
+      </div>
+      <p class="hint" style="margin-top:12px">Демо занимает несколько секунд: наивный RAG на 18 кейсах-ловушках.</p>
+    </div>
+    <div class="card" id="demo" aria-label="Пример отчёта"></div>
+  </section>
+
+  <section class="section" id="how">
+    <h2>Как это работает</h2>
+    <p class="sub">Три шага от адреса вашего RAG до списка того, что в нём чинить.</p>
+    <div class="grid cols-3">
+      <div class="card"><div class="stepnum">1</div><h3>Выберите домен</h3><p class="small muted" style="margin-top:6px">Доменный пакет — это граф знаний, корпус документов и шаблоны вопросов. Скачайте корпус и проиндексируйте его в своём RAG.</p></div>
+      <div class="card"><div class="stepnum">2</div><h3>Подключите RAG</h3><p class="small muted" style="margin-top:6px">По HTTP с готовыми пресетами и проверкой подключения. Закрытый контур? Скачайте вопросы и загрузите ответы файлом.</p></div>
+      <div class="card"><div class="stepnum">3</div><h3>Получите отчёт</h3><p class="small muted" style="margin-top:6px">Графовый балл, срез по 13 способностям, кривая по глубине рассуждения, профиль отказов с рекомендациями и разбор каждого кейса с подграфом.</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Что именно проверяется</h2>
+    <p class="sub">Тринадцать графовых способностей — тринадцать способов, которыми векторный поиск уверенно даёт неверный ответ.</p>
+    <div class="grid cols-3" id="caps"></div>
+  </section>
+
+  <section class="section" id="domains">
+    <h2>Домены и донастройка</h2>
+    <p class="sub">Встроенные пакеты покрывают разные отрасли. Любой пакет можно донастроить: отключить категории, задать веса и строгость, добавить свои сущности и связи — по ним автоматически появятся новые кейсы. Свой домен добавляется файлом.</p>
+    <div class="grid cols-3" id="packs"></div>
+  </section>
+
+  <section class="section" id="embed">
+    <h2>Сайт, приложение или виджет</h2>
+    <p class="sub">Один продукт в трёх формах.</p>
+    <div class="grid cols-3">
+      <div class="card"><h3>Сайт</h3><p class="small muted" style="margin-top:6px">Работайте прямо здесь: проекты, прогоны, сравнение версий, публичные ссылки на отчёты, API для CI.</p></div>
+      <div class="card"><h3>Самостоятельное приложение</h3><p class="small muted" style="margin-top:6px">Установите как приложение из браузера (PWA) или разверните у себя одним контейнером — в том числе для RAG во внутренней сети.</p></div>
+      <div class="card"><h3>Встраивание</h3><p class="small muted" style="margin-top:6px">Карточка отчёта или мини-проверка «Проверь свой RAG» на вашем сайте одной строкой:</p>
+        <pre class="code" id="snippet"></pre></div>
+    </div>
+  </section>
+</main>
+<footer>AI Eval · графовое тестирование RAG · <a href="/v1/docs">API</a> · <a href="/app">Приложение</a></footer>
+<script type="module" src="/static/landing.js"></script>
+</body>
+</html>

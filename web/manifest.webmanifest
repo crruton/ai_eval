@@ -1,0 +1,12 @@
+{
+  "name": "AI Eval — графовое тестирование RAG",
+  "short_name": "AI Eval",
+  "description": "Подключите свой RAG и узнайте, на каких типах рассуждений он ошибается.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f9f9f7",
+  "theme_color": "#256abf",
+  "lang": "ru",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
