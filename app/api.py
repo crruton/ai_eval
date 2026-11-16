@@ -818,6 +818,24 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         kind = str(body.get("kind") or "")
         return probe(user, project, kind, target_config(kind, body))
 
+    @app.post("/v1/targets/{tid}/ingest")
+    def ingest_corpus(tid: str, request: Request, user=User):
+        """Отправить корпус пакета в RAG пользователя — вместо ручной индексации."""
+        throttle(request, f"ingest:{user['id']}", 10, 600)
+        t = get_target(user, tid)
+        if t["kind"] != "http":
+            err(422, "Загрузка корпуса доступна только для HTTP-подключений")
+        _, suite = build_suite(user, db.one("SELECT * FROM projects WHERE id=?", t["project_id"]))
+        if len(suite["documents"]) > 5000:
+            err(413, "Корпус слишком большой для отправки — скачайте его файлом")
+        conn = make_connector("http", loads(t["config"], {}), suite, box, cfg.allow_private_targets, cfg.max_response_bytes)
+        try:
+            return {"ok": True, "documents": len(suite["documents"]), **conn.ingest(suite["documents"])}
+        except ConnectorError as ex:
+            err(502, str(ex))
+        finally:
+            conn.close()
+
     @app.post("/v1/targets/{tid}/test")
     def test_target(tid: str, request: Request, user=User):
         throttle(request, f"probe:{user['id']}", 30, 300)

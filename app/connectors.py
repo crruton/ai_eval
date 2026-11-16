@@ -91,7 +91,10 @@ def normalize_http_config(cfg: dict, box: SecretBox, old: dict | None = None) ->
         "timeout": max(1.0, min(float(cfg.get("timeout") or 30), 120.0)),
         "concurrency": max(1, min(int(cfg.get("concurrency") or 2), 8)),
         "preset": str(cfg.get("preset") or "custom"),
+        "ingest_url": str(cfg.get("ingest_url") or "").strip(),
     }
+    if out["ingest_url"] and (not out["ingest_url"].lower().startswith(("http://", "https://")) or len(out["ingest_url"]) > 2000):
+        raise ConnectorError("URL для загрузки корпуса должен начинаться с https:// или http://")
     headers = cfg.get("headers")
     if headers is None and old:
         out["headers_enc"] = old.get("headers_enc", "")
@@ -147,6 +150,36 @@ class HttpConnector:
             return self.client.build_request("GET", url, params=params, headers={**self.headers, **extra}, extensions=ext)
         return self.client.build_request("POST", url, json=payload, extensions=ext,
                                          headers={"Content-Type": "application/json", **self.headers, **extra})
+
+    def ingest(self, documents: list[dict], batch: int = 50) -> dict:
+        """Отправляет корпус пакета в RAG: POST {"documents": [{"id", "text"}, …]} пачками."""
+        url = self.cfg.get("ingest_url")
+        if not url:
+            raise ConnectorError("В подключении не задан URL для загрузки корпуса")
+        sent = 0
+        try:
+            ip = check_url(url, self.allow_private)
+            target, extra, ext = url, {}, {}
+            if ip:
+                target, host = pin(url, ip)
+                extra, ext = {"Host": host}, {"sni_hostname": host.rsplit(":", 1)[0] if host.count(":") == 1 else host}
+            for i in range(0, len(documents), batch):
+                part = [{"id": d["id"], "text": d["text"]} for d in documents[i:i + batch]]
+                resp = self.client.send(self.client.build_request(
+                    "POST", target, json={"documents": part}, extensions=ext,
+                    headers={"Content-Type": "application/json", **self.headers, **extra}))
+                if resp.status_code in (401, 403):
+                    raise ConnectorError(f"Доступ запрещён ({resp.status_code}) — проверьте заголовок авторизации")
+                if resp.status_code >= 300:
+                    raise ConnectorError(f"RAG ответил ошибкой HTTP {resp.status_code}")
+                sent += len(part)
+        except UnsafeURL as ex:
+            raise ConnectorError(str(ex)[:1].upper() + str(ex)[1:]) from None
+        except httpx.TimeoutException:
+            raise ConnectorError(f"Таймаут при загрузке корпуса: отправлено {sent} из {len(documents)}") from None
+        except httpx.HTTPError as ex:
+            raise ConnectorError(f"Не удалось соединиться: {type(ex).__name__}") from None
+        return {"sent": sent, "batches": (sent + batch - 1) // batch}
 
     def ask(self, case: dict) -> dict:
         cfg = self.cfg

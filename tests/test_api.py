@@ -295,3 +295,26 @@ def test_meta_and_health(client):
     assert client.get("/healthz").json()["pack_errors"] == {}
     meta = client.get("/v1/meta").json()
     assert len(meta["categories"]) == 13 and {p["id"] for p in meta["presets"]} == {"simple", "openai", "custom"}
+
+
+def test_corpus_is_pushed_to_the_rag(client, mock_rag):
+    """Корпус уходит в RAG пользователя одной командой — вместо ручной индексации."""
+    register(client)
+    pid = project(client)["id"]
+    base = mock_rag["url"].rsplit("/v1/", 1)[0]
+    cfg = {"url": mock_rag["url"], "answer_path": "choices.0.message.content",
+           "body": '{"messages": [{"role": "user", "content": "{{question}}"}]}', "ingest_url": base + "/ingest"}
+    denied = target(client, pid, "http", config=cfg)
+    r = client.post(f"/v1/targets/{denied['id']}/ingest")
+    assert r.status_code == 502 and "авторизации" in r.json()["message"]
+    t = target(client, pid, "http", config={**cfg, "headers": {"Authorization": "Bearer rag-secret"}})
+    assert t["config"]["ingest_url"].endswith("/ingest")
+    out = client.post(f"/v1/targets/{t['id']}/ingest").json()
+    total = client.get(f"/v1/projects/{pid}/suite").json()["documents"]
+    assert out == {"ok": True, "documents": total, "sent": total, "batches": 1}
+    assert len(mock_rag["ingested"]) == total and set(mock_rag["ingested"][0]) == {"id", "text"}
+    no_url = target(client, pid, "http", config={k: v for k, v in cfg.items() if k != "ingest_url"})
+    assert client.post(f"/v1/targets/{no_url['id']}/ingest").status_code == 502
+    assert client.post(f"/v1/targets/{target(client, pid)['id']}/ingest").status_code == 422
+    bad = client.post(f"/v1/projects/{pid}/targets", json={"kind": "http", "config": {**cfg, "ingest_url": "ftp://x"}})
+    assert bad.status_code == 422

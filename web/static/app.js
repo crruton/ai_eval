@@ -210,6 +210,8 @@ function targetForm(project, { onSaved, existing }) {
             h("div", { class: "grid cols-2" },
               h("label", { class: "field" }, "Путь к ответу", ans, h("span", { class: "hint" }, "Например: choices.0.message.content")),
               h("label", { class: "field" }, "Путь к контекстам", ctx, h("span", { class: "hint" }, "Например: sources.*.text. Без него не считается Context Recall")),
+              h("label", { class: "field" }, "URL для загрузки корпуса", inp("ingest_url", { type: "url", placeholder: "https://rag.example.com/ingest — необязательно" }),
+                h("span", { class: "hint" }, 'Если задан, корпус пакета можно отправить в RAG одной кнопкой: POST {"documents": [{"id", "text"}]} пачками по 50')),
               h("label", { class: "field" }, "Таймаут, с", inp("timeout", { type: "number", min: 1, max: 120 })),
               h("label", { class: "field" }, "Параллельных запросов", inp("concurrency", { type: "number", min: 1, max: 8 }))))),
         S.meta.allow_private_targets ? null : h("div", { class: "hint" }, "Адреса внутренней сети (localhost, 10.x, 192.168.x) недоступны из публичного сервиса — используйте офлайн-режим или self-hosted установку."));
@@ -420,6 +422,11 @@ async function viewProject(pid, tab = "runs") {
                   clear(out).append(h("div", { class: "note " + (r.ok ? "ok" : "err") }, r.ok ? `✓ Работает · ${Math.round(r.latency_ms)} мс · ответ: ${(r.answer || "").slice(0, 120)}` : "✕ " + r.error)); }
                 catch (e) { clear(out).append(errorNote(e)); }
               }),
+              t.kind === "http" && t.config.ingest_url ? actionBtn("Отправить корпус в RAG", "sm", async () => {
+                clear(out).append(h("div", { class: "note" }, "Отправляем корпус…"));
+                try { const r = await api(`/targets/${t.id}/ingest`, { method: "POST" }); clear(out).append(h("div", { class: "note ok" }, `✓ Корпус отправлен: ${r.sent} документов.`)); }
+                catch (e) { clear(out).append(errorNote(e)); }
+              }) : null,
               t.kind !== "demo_graph" ? h("button", { class: "btn sm", type: "button", onclick: () => { clear(form).append(targetForm(project, { existing: t, onSaved: () => go(`#/p/${pid}/targets?${Date.now()}`) })); form.scrollIntoView({ behavior: "smooth" }); } }, "Изменить") : null,
               actionBtn("Удалить", "sm danger", () => confirmDo(`Удалить подключение «${t.name}»? Прошлые прогоны останутся.`, async () => { await api(`/targets/${t.id}`, { method: "DELETE" }); go(`#/p/${pid}/targets?${Date.now()}`); }))));
         })) : h("div", { class: "card empty" }, h("h2", {}, "Подключений нет"), h("p", {}, "Подключите свой RAG по HTTP или начните с демо-цели.")),

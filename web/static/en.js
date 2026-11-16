@@ -10,6 +10,18 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "URL для загрузки корпуса": "Corpus upload URL",
+ "https://rag.example.com/ingest — необязательно": "https://rag.example.com/ingest — optional",
+ "Если задан, корпус пакета можно отправить в RAG одной кнопкой: POST {\"documents\": [{\"id\", \"text\"}]} пачками по 50": "If set, the pack corpus can be sent to the RAG with one button: POST {\"documents\": [{\"id\", \"text\"}]} in batches of 50",
+ "Отправить корпус в RAG": "Send corpus to the RAG",
+ "Отправляем корпус…": "Sending the corpus…",
+ "✓ Корпус отправлен: {} документов.": "✓ Corpus sent: {} documents.",
+ "URL для загрузки корпуса должен начинаться с https:// или http://": "The corpus upload URL must start with https:// or http://",
+ "В подключении не задан URL для загрузки корпуса": "The connection has no corpus upload URL",
+ "Таймаут при загрузке корпуса: отправлено {} из {}": "Timeout while uploading the corpus: {} of {} sent",
+ "Загрузка корпуса доступна только для HTTP-подключений": "Corpus upload is available only for HTTP connections",
+ "Корпус слишком большой для отправки — скачайте его файлом": "The corpus is too large to send — download it as a file",
+
  "С учётом LLM-судьи": "With the LLM judge",
  "судья засчитал {} из {}": "judge accepted {} of {}",
  "Стабильность": "Stability",

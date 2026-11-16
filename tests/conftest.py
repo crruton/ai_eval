@@ -42,6 +42,11 @@ def mock_rag():
                 self.send_response(401)
                 self.end_headers()
                 return
+            if self.path == "/ingest":
+                state.setdefault("ingested", []).extend(body["documents"])
+                self.send_response(204)
+                self.end_headers()
+                return
             question = body["messages"][0]["content"]
             answer = state["answers"].get(question, state["default"])
             payload = json.dumps({"choices": [{"message": {"content": answer}}],
