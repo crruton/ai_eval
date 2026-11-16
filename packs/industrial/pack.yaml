@@ -8,6 +8,12 @@ description: >-
   потоки, совместимость материалов, хронология инцидентов, уставки и подрядчики ремонта.
   Все объекты вымышлены.
 
+i18n:
+  en:
+    name: "Industrial — manufacturing and maintenance"
+    domain: Industry
+    description: "Oil refining and compressor stations: equipment structure, control-system tags, process flows, material compatibility, incident timelines, setpoints and repair contractors. Content is in Russian; all objects are fictional."
+
 ontology:
   entity_types:
     Unit: {label: Установка / цех}

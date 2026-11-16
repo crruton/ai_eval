@@ -16,7 +16,7 @@ def by_cat(suite):
 
 
 def test_all_builtin_packs_load(registry):
-    assert set(registry.builtin) == {"core", "industrial", "legal", "healthcare", "finance"}
+    assert set(registry.builtin) == {"core", "core_en", "industrial", "legal", "healthcare", "finance"}
     for pack in registry.builtin.values():
         meta = pack.meta()
         assert meta["cases"] >= 6 and meta["documents"] > 0
@@ -44,7 +44,7 @@ def test_generation_is_deterministic(registry):
     assert pack.suite() == pack.suite()
 
 
-@pytest.mark.parametrize("pack_id", ["core", "industrial", "legal", "healthcare", "finance"])
+@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "legal", "healthcare", "finance"])
 def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
     """Эталонный ответ обязан проходить собственную проверку — иначе кейс нерешаем."""
     suite = registry.get(pack_id).suite()
@@ -57,7 +57,7 @@ def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
         assert score["context_recall"] in (None, 1.0)
 
 
-@pytest.mark.parametrize("pack_id", ["core", "industrial", "legal"])
+@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "legal"])
 def test_naive_rag_is_clearly_worse_than_graph(registry, pack_id):
     suite = registry.get(pack_id).suite()
     demo = NaiveDemo(suite["documents"], top_k=2)
@@ -119,3 +119,11 @@ def test_template_is_a_valid_pack():
     raw = yaml.safe_load(open("packs/template.yaml", encoding="utf-8"))
     suite = Pack(raw, builtin=False).suite()
     assert {c["category"] for c in suite["cases"]} == {"multi_hop", "negation"}
+
+
+def test_english_core_mirrors_russian_core(registry):
+    ru, en = by_cat(registry.get("core").suite()), by_cat(registry.get("core_en").suite())
+    assert {c: len(v) for c, v in ru.items()} == {c: len(v) for c, v in en.items()}
+    assert en["multi_hop"][0]["gold_answer"] == "Valorian Credit"
+    assert en["negation"][0]["gold_answer"] == "Basic plan"
+    assert en["temporal"][0]["gold_answer"].startswith("9 million")

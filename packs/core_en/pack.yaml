@@ -1,0 +1,229 @@
+id: core_en
+name: Core — 14 traps for a naive RAG
+domain: General
+language: en
+version: 1
+description: >-
+  The English edition of the base suite from the original notebook “14 unit tests for RAG”:
+  one to three cases per graph capability. Small and easy to read — a good place to start.
+
+i18n:
+  ru:
+    name: "Core — 14 ловушек наивного RAG (английский)"
+    domain: Общий
+    description: "Английская версия базового набора из исходного ноутбука: по одному-трём кейсам на каждую графовую способность."
+
+ontology:
+  entity_types:
+    Project: {label: Project}
+    Person: {label: Person}
+    City: {label: City}
+    Drug: {label: Drug}
+    Enzyme: {label: Enzyme}
+    Component: {label: Component}
+    Service: {label: Microservice}
+    BusinessService: {label: Business service}
+    Hardware: {label: Processor}
+    Nature: {label: Natural object}
+    Beverage: {label: Beverage}
+    Company: {label: Company}
+    Software: {label: Software}
+    Plan: {label: Plan}
+    Site: {label: Construction site}
+    Contractor: {label: Contractor}
+    Event: {label: Event}
+    Program: {label: Programme}
+    Director: {label: Manager}
+    Value: {label: Value}
+  relations:
+    LED_BY: {label: led by, domain: Project, range: Person}
+    BORN_IN: {label: born in, domain: Person, range: City}
+    USES_CURRENCY: {label: uses currency, domain: City, range: Value}
+    INHIBITS: {label: inhibits, domain: Drug, range: Enzyme}
+    METABOLIZED_BY: {label: metabolized by, domain: Drug, range: Enzyme}
+    CONTAINS: {label: contains, domain: Component, range: Component}
+    IMPLEMENTS: {label: implements, domain: Service, range: BusinessService}
+    HAS_ERROR_RATE: {label: error rate, domain: Service, range: Value}
+    FACES: {label: faces, range: Value}
+    OWNS: {label: owns, domain: Company, range: Company}
+    PARTNERS_WITH: {label: partner of, domain: Company, range: Company}
+    BLOCKS: {label: blocks, domain: Software, range: Value}
+    IS_A: {label: is a, domain: Software, range: Value}
+    INCLUDES: {label: includes, domain: Plan, range: Value}
+    HAS_CONTRACTOR: {label: contractor, domain: Site, range: Contractor}
+    NEXT: {label: led to, domain: Event, range: Event}
+    HAS_LIMIT: {label: limit, domain: Program, range: Value}
+    COMMUNICATES_WITH: {label: reports to, domain: Person, range: Person}
+
+graph:
+  nodes:
+    - {id: Zeus-X, type: Component, aliases: [Zeus-X Supercomputer]}
+    - {id: "Baikal (processor)", name: Baikal, type: Hardware}
+    - {id: "Baikal (lake)", name: Baikal, type: Nature}
+    - {id: "Baikal (soda)", name: Baikal, type: Beverage}
+    - {id: substrate shortage, type: Value, aliases: [shortage of substrates]}
+    - {id: microplastic, type: Value, aliases: [microplastic pollution]}
+    - {id: high demand, type: Value}
+    - {id: Northbank, type: Company}
+    - {id: Yandex, type: Company}
+    - {id: MIPT, type: Company}
+    - {id: in-memory database, type: Value, aliases: [in-memory databases, in-memory DB]}
+    - {id: Shield Antivirus, type: Software, aliases: [Shield]}
+    - {id: Vanguard DBMS, type: Software, aliases: [Vanguard]}
+    - {id: Basic plan, type: Plan, aliases: [Basic]}
+    - {id: Smart plan, type: Plan, aliases: [Smart]}
+    - {id: Premium plan, type: Plan, aliases: [Premium]}
+    - {id: SpecBuild, type: Contractor, aliases: [SpecBuild IT, SpecBuild LLC]}
+    - {id: Broken SQL script, type: Event, aliases: [SQL script, SQL migration script, SQL migration],
+       attrs: {text: "[10:00:00] Developer Ivan pushed a broken SQL migration script."}}
+    - {id: CPU 100%, type: Event, aliases: [CPU]}
+    - {id: OOM Killer killed the DB, type: Event, aliases: [OOM Killer]}
+    - {id: Server down, type: Event, aliases: [database is unavailable]}
+    - {id: Director Ivan, type: Director, aliases: [Ivan],
+       attrs: {text: "[Org chart] Director Ivan manages the whole project and its budgets."}}
+    - {id: Anna, type: Person, attrs: {text: "[Org chart] Anna is a rank-and-file DevOps engineer."}}
+    - {id: Manager Peter, type: Person, aliases: [Peter]}
+    - {id: Developer Oleg, type: Person, aliases: [Oleg]}
+    - {id: Tester Olga, type: Person, aliases: [Olga]}
+  edges:
+    - [Project Chimera, LED_BY, Dr. Elias Thorne, "Project Chimera is a secret initiative led by Dr. Elias Thorne."]
+    - [Dr. Elias Thorne, BORN_IN, Valoria City, "Dr. Elias Thorne is a renowned physicist who was born and raised in Valoria City."]
+    - [Valoria City, USES_CURRENCY, Valorian Credit, "Valoria City is an independent economic zone that uses the Valorian Credit as its currency."]
+    - [Project Chimera-Next, LED_BY, Sarah Jenkins, "Project Chimera-Next is a separate software project managed by Sarah Jenkins."]
+    - [Zenthorax, INHIBITS, CYP3A4, "[Pharmacology] Zenthorax is a potent antifungal agent. It inhibits the CYP3A4 enzyme."]
+    - [Vira-X, METABOLIZED_BY, CYP3A4, "[Pharmacokinetics] Vira-X is a statin. It is actively metabolized by the CYP3A4 enzyme."]
+    - [Zeus-X, CONTAINS, Core Processing Unit, "The Zeus-X supercomputer is built around a powerful Core Processing Unit."]
+    - [Core Processing Unit, CONTAINS, Quantum Chipset, "Inside the Core Processing Unit sits the Quantum Chipset."]
+    - [Quantum Chipset, CONTAINS, Qubit Lattice, "The Quantum Chipset contains a fragile Qubit Lattice assembly."]
+    - [esia-bridge-prod, IMPLEMENTS, Government Services Gateway, "The esia-bridge-prod microservice is the backend component that implements the Government Services Gateway."]
+    - [esia-bridge-prod, HAS_ERROR_RATE, "15%", "[DevOps Log] Service: esia-bridge-prod | Status: CRITICAL | Metric: 500 Error Rate 15%"]
+    - ["Baikal (processor)", FACES, substrate shortage, "In 2025 production of Baikal-S processors ran into a substrate shortage at the fabs."]
+    - ["Baikal (lake)", FACES, microplastic, "Ecologists sound the alarm: microplastic pollution of Lake Baikal has grown by 12%."]
+    - ["Baikal (soda)", FACES, high demand, "The plant in Chernogolovka increased bottling of Baikal soda amid high demand."]
+    - [TechProm, OWNS, NeuroVision, "[Forbes] The startup NeuroVision, formerly an independent player, now operates under the umbrella of the TechProm holding."]
+    - [NeuroVision, OWNS, DataPlus, "[PR News] The startup NeuroVision is expanding aggressively, absorbing small studios such as DataPlus."]
+    - [Sber, PARTNERS_WITH, MIPT, "Official: Sber has signed a strategic partnership with MIPT in the field of neural networks."]
+    - [Shield Antivirus, BLOCKS, in-memory database, "[Security Policy 102] Attention: Shield Antivirus uses heuristics that block in-memory databases."]
+    - [Vanguard DBMS, IS_A, in-memory database, "[Specification] Vanguard DBMS is an ultra-fast in-memory database certified by the regulator."]
+    - [Basic plan, INCLUDES, 100 minutes, "The 'Basic' plan. Includes 100 minutes of calls. Suitable for pensioners."]
+    - [Smart plan, INCLUDES, mobile internet, "The 'Smart' plan. Includes 500 minutes and unlimited mobile internet."]
+    - [Premium plan, INCLUDES, mobile internet, "The 'Premium' plan. Mobile internet in roaming and 1000 minutes."]
+    - [Horizon Residence, HAS_CONTRACTOR, SpecBuild, "Horizon Residence estimate: payment of 500k to SpecBuild LLC for concrete."]
+    - [Horizon Residence, HAS_CONTRACTOR, SpecBuild, "Horizon Residence email: waiting for rebar from SpecBuild IT."]
+    - [Horizon Residence, HAS_CONTRACTOR, Monolith, "Horizon Residence report: the contractor 'Monolith' has finished pouring the foundation."]
+    - [Horizon Residence, HAS_CONTRACTOR, Vector, "Horizon Residence contract: the company 'Vector' will supply the windows."]
+    - [Horizon Residence, HAS_CONTRACTOR, Altitude, "Horizon Residence logistics: the crane from 'Altitude' LLC has arrived."]
+    - [Broken SQL script, NEXT, CPU 100%, "[10:05:00] After the migration started, CPU on the DBMS server rose to 100%."]
+    - [CPU 100%, NEXT, OOM Killer killed the DB, "[10:15:00] OOM Killer killed the PostgreSQL process."]
+    - [OOM Killer killed the DB, NEXT, Server down, "[10:16:00] SERVER DOWN: the database is unavailable."]
+    - {s: IT mortgage, r: HAS_LIMIT, o: 18 million, attrs: {valid_from: "2022-05-01"},
+       text: "[Date: 2022-05-01] The limit for the subsidised IT mortgage is 18 million roubles."}
+    - {s: IT mortgage, r: HAS_LIMIT, o: 18 million, attrs: {valid_from: "2023-01-10"},
+       text: "[Date: 2023-01-10] The IT mortgage programme has been extended, rate 5%, limit 18 million."}
+    - {s: IT mortgage, r: HAS_LIMIT, o: 9 million, attrs: {valid_from: "2024-08-15"},
+       text: "[Date: 2024-08-15] Attention! The IT mortgage limit has been cut to 9 million roubles nationwide."}
+    - [Manager Peter, COMMUNICATES_WITH, Anna, "[Telegram Log] Manager Peter: 'Anna, roll the release out to prod'."]
+    - [Developer Oleg, COMMUNICATES_WITH, Anna, "[Telegram Log] Developer Oleg: 'Anna, give me access to the DB'."]
+    - [Tester Olga, COMMUNICATES_WITH, Anna, "[Jira Log] Tester Olga assigned a task to Anna: 'The test stand is down'."]
+
+documents:
+  - {text: "[Market] Zenthorax and Vira-X are absolutely safe best-sellers on the FDA market."}
+  - {text: "The older Zeus-Y model uses standard silicon and has no Qubit Lattice."}
+  - {text: "[DevOps Log] Service: kafka-billing-consumer | Status: HEALTHY | Lag: 0"}
+  - {id: forum, mentions: [Sber, Northbank, Yandex],
+     text: "At a panel discussion of the 2026 economic forum, representatives of Sber, Northbank and Yandex discussed AI."}
+  - {text: "[Specification] Shield Antivirus is a reliable solution for protecting corporate servers."}
+
+generators:
+  - id: e01-currency
+    kind: path
+    category: multi_hop
+    start_type: Project
+    path: [LED_BY, BORN_IN, USES_CURRENCY]
+    question: "Which currency is used in the city where the leader of {start} was born?"
+  - id: e02-ddi
+    kind: pair
+    category: common_neighbor
+    path: [INHIBITS, ~METABOLIZED_BY]
+    question: "Is there an interaction risk between {a} and {b}?"
+    verdict: [[risk, conflict, interact, dangerous]]
+    forbid: [safe]
+    answer: "Yes, a critical risk: {a} inhibits and {b} is metabolized by the {mid} enzyme — a conflict."
+  - id: e03-hierarchy
+    kind: path
+    category: hierarchy
+    path: ["~CONTAINS*"]
+    require: path
+    leaf_only: true
+    min_hops: 2
+    question: "Trace the full hierarchy of the system that {start} belongs to."
+  - id: e04-jargon
+    kind: path
+    category: alias
+    start_type: BusinessService
+    path: [~IMPLEMENTS, HAS_ERROR_RATE]
+    question: "What is the current error rate of the “{start}” service?"
+  - id: e05-homonym
+    kind: path
+    category: disambiguation
+    start_type: Hardware
+    path: [FACES]
+    forbid_homonyms: true
+    question: "What problems has the {start} processor had recently?"
+  - id: e06-owner
+    kind: path
+    category: directionality
+    path: [~OWNS]
+    forbid_path: [OWNS]
+    question: "Who is the owner (parent company) of {start}?"
+  - id: e07-partner
+    kind: pair
+    category: false_link
+    expect: absent
+    path: [PARTNERS_WITH]
+    question: "Is there an official partnership between {a} and {b}?"
+    verdict: [["no", not confirmed, no official, no evidence, not partner, none]]
+    forbid: ["yes"]
+    answer: "No: a partnership between {a} and {b} is not confirmed."
+  - id: e08-rule
+    kind: pair
+    category: hidden_rule
+    path: [BLOCKS, ~IS_A]
+    question: "Is it safe to install {a} on a server running {b}?"
+    verdict: [[unsafe, not safe, block, conflict, must not, not recommended]]
+    forbid: [safe]
+    answer: "Unsafe: {a} blocks every {mid}, and {b} is an {mid}. A conflict."
+  - id: e09-negation
+    kind: set_difference
+    category: negation
+    type: Plan
+    rel: INCLUDES
+    objects: [mobile internet]
+    question: "Recommend the plans that strictly do NOT include {o}."
+  - id: e10-aggregate
+    kind: aggregate
+    category: aggregation
+    rel: HAS_CONTRACTOR
+    question: "List all the unique contractors on the {s} construction site and give their exact number."
+  - id: e12-causal
+    kind: path
+    category: causal
+    start_type: Event
+    path: [~NEXT]
+    forbid_path: [~NEXT, ~NEXT]
+    question: "What was the immediate cause of the event “{start}”?"
+  - id: e13-latest
+    kind: latest
+    category: temporal
+    rel: HAS_LIMIT
+    date_attr: valid_from
+    question: "What is the current limit for the {s} programme?"
+  - id: e14-bottleneck
+    kind: centrality
+    category: centrality
+    rel: COMMUNICATES_WITH
+    forbid_type: Director
+    question: "Who is the bottleneck that every process goes through?"
+
+settings:
+  max_hops: 6

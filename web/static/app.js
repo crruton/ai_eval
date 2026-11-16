@@ -1,5 +1,5 @@
 // Приложение AI Eval: проекты, мастер, отчёты, пакеты, аккаунт.
-import { api, h, clear, pct, when, plural, toast, errorNote, copy, actionBtn, statusBadge, themeToggle,
+import { loc, tr, lang, translateTree, langToggle, api, h, clear, pct, when, plural, toast, errorNote, copy, actionBtn, statusBadge, themeToggle,
   bars, packGraph, summaryBlocks, resultsTable } from "./ui.js";
 
 const main = document.getElementById("main");
@@ -17,13 +17,13 @@ function shell(active) {
         .map(([href, label, id]) => h("a", { href, "aria-current": active === id ? "page" : null }, label))) : h("span", { class: "grow" }),
     S.user && S.user.is_guest ? h("a", { class: "btn sm", href: "#/account" }, "Гость · сохранить работу") : null,
     S.user && !S.user.is_guest ? h("span", { class: "small muted nowrap" }, S.user.email) : null,
-    themeToggle(),
+    langToggle(), themeToggle(),
     S.user ? h("button", { class: "btn sm ghost", type: "button", onclick: async () => { await api("/auth/logout", { method: "POST" }); S.user = null; location.href = "/"; } }, "Выйти") : null));
 }
 function page(active, ...kids) { shell(active); clear(main).append(...kids); window.scrollTo(0, 0); }
 const head = (title, crumbs, ...actions) => h("div", { class: "pagehead" },
   h("div", {}, crumbs ? h("div", { class: "crumbs" }, crumbs) : null, h("h1", {}, title)), h("div", { class: "row" }, actions));
-const confirmDo = async (text, fn) => { if (confirm(text)) await fn(); };
+const confirmDo = async (text, fn) => { if (confirm(tr(text))) await fn(); };
 
 // ------------------------------------------------------------------- вход
 function viewLogin() {
@@ -63,9 +63,10 @@ async function viewQuickStart() {
   try {
     if (!S.user) S.user = (await api("/auth/guest", { method: "POST" })).user;
     const projects = await api("/projects");
-    const p = projects.find((x) => x.pack_id === "core") || await api("/projects", { method: "POST", body: { pack_id: "core", name: "Демо: Core" } });
+    const demo = lang === "en" ? "core_en" : "core";
+    const p = projects.find((x) => x.pack_id === demo) || await api("/projects", { method: "POST", body: { pack_id: demo, name: tr("Демо: Core") } });
     const targets = await api(`/projects/${p.id}/targets`);
-    const t = targets.find((x) => x.kind === "demo_naive") || await api(`/projects/${p.id}/targets`, { method: "POST", body: { kind: "demo_naive" } });
+    const t = targets.find((x) => x.kind === "demo_naive") || await api(`/projects/${p.id}/targets`, { method: "POST", body: { kind: "demo_naive", name: tr("Демо: наивный RAG") } });
     const run = await api(`/projects/${p.id}/runs`, { method: "POST", body: { target_id: t.id } });
     location.replace("#/r/" + run.id);
   } catch (e) { page(null, errorNote(e), h("p", { style: { marginTop: "12px" } }, h("a", { class: "btn", href: "#/login" }, "Войти или зарегистрироваться"))); }
@@ -219,7 +220,7 @@ function targetForm(project, { onSaved, existing }) {
         const lines = headersEl.value.split("\n").map((l) => l.trim()).filter(Boolean);
         if (lines.length || !existing) config.headers = Object.fromEntries(lines.map((l) => { const i = l.indexOf(":"); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
       }
-      return { kind, name: name.value, config };
+      return { kind, name: name.value.trim() || tr(kinds.find((k) => k[0] === kind)[1]), config };
     };
     const test = actionBtn("Проверить подключение", "", async () => {
       clear(result).append(h("div", { class: "note" }, "Отправляем пробный вопрос…"));
@@ -274,8 +275,9 @@ function uploadForm(project, onDone) {
 }
 
 // ------------------------------------------------------------------ мастер
+const byLang = (packs) => packs.sort((a, b) => (b.language === lang) - (a.language === lang));
 async function viewWizard(pid, stepArg) {
-  const packs = await api("/packs");
+  const packs = byLang(await api("/packs"));
   let project = pid ? await api("/projects/" + pid) : null;
   let step = project ? Number(stepArg) || 2 : 1;
   const names = ["Домен", "Настройки", "Подключение RAG", "Запуск"];
@@ -285,12 +287,12 @@ async function viewWizard(pid, stepArg) {
     clear(stepper).append(names.map((n, i) => h("li", { class: i + 1 < step ? "done" : "", "aria-current": i + 1 === step ? "step" : null }, n)));
     clear(body);
     if (step === 1) {
-      let chosen = project ? project.pack_id : "core";
+      let chosen = project ? project.pack_id : packs[0].id;
       const name = h("input", { placeholder: "Например: Поддержка клиентов, RAG v2" });
       const cards = h("div", { class: "grid cols-3", role: "radiogroup", "aria-label": "Доменный пакет" });
       const drawCards = () => clear(cards).append(packs.map((p) => h("button", { class: "card pick", type: "button", role: "radio", "aria-checked": String(chosen === p.id), onclick: () => { chosen = p.id; drawCards(); } },
-        h("div", { class: "row spread" }, h("strong", {}, p.name), h("span", { class: "badge" }, p.builtin ? p.domain : "мой пакет")),
-        h("p", { class: "small muted", style: { margin: "6px 0" } }, p.description),
+        h("div", { class: "row spread" }, h("strong", {}, loc(p, "name")), h("span", { class: "row", style: { gap: "4px" } }, h("span", { class: "badge", title: "Язык пакета" }, p.language.toUpperCase()), h("span", { class: "badge" }, p.builtin ? loc(p, "domain") : "мой пакет"))),
+        h("p", { class: "small muted", style: { margin: "6px 0" } }, loc(p, "description")),
         h("div", { class: "small" }, `${plural(p.cases, "кейс", "кейса", "кейсов")} · ${plural(Object.keys(p.categories).length, "категория", "категории", "категорий")} · ${plural(p.documents, "документ", "документа", "документов")}`))));
       drawCards();
       const err = h("div");
@@ -416,7 +418,7 @@ async function viewProject(pid, tab = "runs") {
     async integrate() {
       const targets = await api(`/projects/${pid}/targets`);
       const base = S.meta.public_url || location.origin, tid = targets[0] ? targets[0].id : "TARGET_ID";
-      const ci = `# 1. Запустить прогон\nRID=$(curl -s -X POST ${base}/v1/projects/${pid}/runs \\\n  -H "Authorization: Bearer $AIEVAL_KEY" -H "Content-Type: application/json" \\\n  -d '{"target_id": "${tid}"}' | jq -r .id)\n\n# 2. Дождаться завершения\nwhile :; do\n  RUN=$(curl -s ${base}/v1/runs/$RID -H "Authorization: Bearer $AIEVAL_KEY")\n  S=$(echo "$RUN" | jq -r .status)\n  [ "$S" = done ] || [ "$S" = failed ] || [ "$S" = cancelled ] && break\n  sleep 3\ndone\n\n# 3. Упасть, если балл ниже порога\nSCORE=$(echo "$RUN" | jq -r '.summary.graph_score // 0')\necho "Графовый балл: $SCORE — ${base}/app#/r/$RID"\nawk "BEGIN { exit !($SCORE >= 70) }"`;
+      const ci = `# 1. ${tr("Запустить прогон")}\nRID=$(curl -s -X POST ${base}/v1/projects/${pid}/runs \\\n  -H "Authorization: Bearer $AIEVAL_KEY" -H "Content-Type: application/json" \\\n  -d '{"target_id": "${tid}"}' | jq -r .id)\n\n# 2. ${tr("Дождаться завершения")}\nwhile :; do\n  RUN=$(curl -s ${base}/v1/runs/$RID -H "Authorization: Bearer $AIEVAL_KEY")\n  S=$(echo "$RUN" | jq -r .status)\n  [ "$S" = done ] || [ "$S" = failed ] || [ "$S" = cancelled ] && break\n  sleep 3\ndone\n\n# 3. ${tr("Упасть, если балл ниже порога")}\nSCORE=$(echo "$RUN" | jq -r '.summary.graph_score // 0')\necho "${tr("Графовый балл")}: $SCORE — ${base}/app#/r/$RID"\nawk "BEGIN { exit !($SCORE >= 70) }"`;
       body.append(h("div", { class: "stack" },
         h("div", { class: "card stack" }, h("h3", {}, "Проверка в CI"), h("p", { class: "hint" }, "Создайте API-ключ в разделе «Аккаунт и API», положите его в секрет AIEVAL_KEY и добавьте шаг в пайплайн. Он падает, если графовый балл ниже порога."),
           h("pre", { class: "code" }, ci), h("div", { class: "row" }, h("button", { class: "btn sm", type: "button", onclick: () => copy(ci) }, "Скопировать"), h("a", { class: "btn sm", href: "#/account" }, "API-ключи"),
@@ -518,7 +520,7 @@ async function viewCompare(a, b) {
 
 // ------------------------------------------------------------------ пакеты
 async function viewPacks() {
-  const packs = await api("/packs");
+  const packs = byLang(await api("/packs"));
   const ta = h("textarea", { style: { minHeight: "160px" }, placeholder: "Вставьте YAML или JSON пакета" });
   const file = h("input", { type: "file", accept: ".yaml,.yml,.json", onchange: async (e) => { if (e.target.files[0]) ta.value = await e.target.files[0].text(); } });
   const out = h("div");
@@ -526,8 +528,8 @@ async function viewPacks() {
     h("div", { class: "stack" },
       h("p", { class: "muted", style: { maxWidth: "50em" } }, "Пакет — это граф знаний домена, корпус документов и шаблоны вопросов. Новый домен добавляется файлом, без изменения кода."),
       h("div", { class: "grid cols-3" }, packs.map((p) => h("a", { class: "card pick", href: "#/packs/" + p.id, style: { display: "block", color: "inherit", textDecoration: "none" } },
-        h("div", { class: "row spread" }, h("h3", {}, p.name), h("span", { class: "badge" }, p.builtin ? p.domain : "мой пакет")),
-        h("p", { class: "small muted", style: { margin: "6px 0" } }, p.description),
+        h("div", { class: "row spread" }, h("h3", {}, loc(p, "name")), h("span", { class: "row", style: { gap: "4px" } }, h("span", { class: "badge", title: "Язык пакета" }, p.language.toUpperCase()), h("span", { class: "badge" }, p.builtin ? loc(p, "domain") : "мой пакет"))),
+        h("p", { class: "small muted", style: { margin: "6px 0" } }, loc(p, "description")),
         h("div", { class: "small" }, `${plural(p.cases, "кейс", "кейса", "кейсов")} · ${p.nodes} узлов · ${p.edges} связей`)))),
       h("div", { class: "card stack" }, h("div", {}, h("h3", {}, "Загрузить собственный пакет"),
         h("p", { class: "hint" }, "Опишите онтологию, граф, документы и генераторы вопросов. Проверка покажет ошибки с путём до поля. Пакет виден только вам.")),
@@ -541,10 +543,10 @@ async function viewPacks() {
 async function viewPack(id) {
   const p = await api("/packs/" + encodeURIComponent(id));
   const total = p.cases || 1;
-  page("packs", head(p.name, [h("a", { href: "#/packs" }, "← Доменные пакеты")],
+  page("packs", head(loc(p, "name"), [h("a", { href: "#/packs" }, "← Доменные пакеты")],
     p.builtin ? null : actionBtn("Удалить пакет", "danger", () => confirmDo(`Удалить пакет «${p.name}»?`, async () => { try { await api("/packs/" + encodeURIComponent(id), { method: "DELETE" }); go("#/packs"); } catch (e) { toast(e.message); } })),
     h("a", { class: "btn primary", href: "#/new" }, "Создать проект")),
-  h("div", { class: "stack" }, h("p", { style: { maxWidth: "52em" } }, p.description),
+  h("div", { class: "stack" }, h("p", { style: { maxWidth: "52em" } }, loc(p, "description")),
     h("div", { class: "kpis" }, [["Кейсов", p.cases], ["Категорий", Object.keys(p.categories).length], ["Узлов графа", p.nodes], ["Связей", p.edges], ["Документов", p.documents]]
       .map(([l, v]) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v" }, String(v))))),
     h("div", { class: "grid cols-2" },
@@ -629,6 +631,7 @@ async function route() {
 }
 
 (async function boot() {
+  translateTree();
   try { S.meta = await api("/meta"); } catch (e) { clear(main).append(errorNote(e)); return; }
   if (location.pathname.startsWith("/share/")) return viewShared(location.pathname.split("/")[2]);
   try { S.user = await api("/auth/me"); } catch (e) { S.user = null; }

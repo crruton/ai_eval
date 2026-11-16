@@ -8,6 +8,12 @@ description: >-
   торговые и международные названия, редакции клинических протоколов.
   Препараты и протоколы вымышлены — набор проверяет рассуждение, а не медицинские знания.
 
+i18n:
+  en:
+    name: "Healthcare — drugs and clinical data"
+    domain: Healthcare
+    description: "Drug interactions through a shared enzyme, class contraindications, brand and generic names, versions of clinical protocols. Content is in Russian; drugs and protocols are fictional."
+
 ontology:
   entity_types:
     Drug: {label: Препарат}

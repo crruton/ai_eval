@@ -96,6 +96,10 @@ def validate(raw: dict) -> list[str]:
         seen.add(g.get("id"))
         if not g.get("question"):
             errs.append(f"{p}.question: обязателен")
+        for key in ("verdict", "forbid", "require_extra"):
+            flat = [x for item in g.get(key) or [] for x in (item if isinstance(item, list) else [item])]
+            if any(not isinstance(x, str) for x in flat):
+                errs.append(f"{p}.{key}: маркеры должны быть строками — в YAML слова yes, no, on, off берите в кавычки")
         used = []
         for key in ("path", "forbid_path"):
             for step in g.get(key) or []:
@@ -213,6 +217,7 @@ class Pack:
             "id": self.id, "name": self.name, "builtin": self.builtin,
             "domain": r.get("domain", ""), "language": r.get("language", "ru"),
             "description": r.get("description", ""), "version": r.get("version", 1),
+            "i18n": r.get("i18n") if isinstance(r.get("i18n"), dict) else {},
             "cases": len(suite["cases"]), "categories": counts,
             "nodes": len(kg.nodes), "edges": len(kg.edges), "documents": len(docs),
         }

@@ -1,6 +1,7 @@
 // Виджеты для чужих сайтов. Работают в iframe: cookie недоступны, поэтому гостевой токен живёт в памяти страницы.
-import { api, setToken, h, clear, pct, plural, errorNote, actionBtn, bars, ring } from "./ui.js";
+import { loc, tr, lang, translateTree, api, setToken, h, clear, pct, plural, errorNote, actionBtn, bars, ring } from "./ui.js";
 
+translateTree();
 const main = document.getElementById("main");
 const params = new URLSearchParams(location.search);
 const origin = location.origin;
@@ -34,7 +35,8 @@ async function check() {
     setToken((await api("/auth/guest", { method: "POST" })).token);
     packs = await api("/packs");
   } catch (e) { return frame(errorNote(e)); }
-  const pack = h("select", {}, packs.map((p) => h("option", { value: p.id, selected: p.id === params.get("pack") }, `${p.name} · ${plural(p.cases, "кейс", "кейса", "кейсов")}`)));
+  packs.sort((a, b) => (b.language === lang) - (a.language === lang));
+  const pack = h("select", {}, packs.map((p) => h("option", { value: p.id, selected: p.id === params.get("pack") }, `${loc(p, "name")} · ${plural(p.cases, "кейс", "кейса", "кейсов")}`)));
   const url = h("input", { type: "url", placeholder: "https://rag.example.com/ask" });
   const out = h("div");
   const form = () => frame(
@@ -49,7 +51,7 @@ async function check() {
     try {
       const project = await api("/projects", { method: "POST", body: { pack_id: pack.value } });
       const target = await api(`/projects/${project.id}/targets`, { method: "POST",
-        body: url.value.trim() ? { kind: "http", name: "RAG посетителя", config: { url: url.value.trim(), ...meta.presets[0] } } : { kind: "demo_naive" } });
+        body: url.value.trim() ? { kind: "http", name: tr("RAG посетителя"), config: { url: url.value.trim(), ...meta.presets[0] } } : { kind: "demo_naive", name: tr("Демо: наивный RAG") } });
       let r = await api(`/projects/${project.id}/runs`, { method: "POST", body: { target_id: target.id, limit: 30 } });
       while (r.status === "queued" || r.status === "running") {
         clear(out).append(h("div", { class: "stack", style: { gap: "6px" } }, h("div", { class: "progress" }, h("i", { style: { width: (r.total ? (r.done / r.total) * 100 : 0) + "%" } })),
@@ -60,7 +62,7 @@ async function check() {
       if (!r.summary || !r.summary.total || r.status === "failed") throw new Error(r.error || "Прогон не дал результатов");
       const share = await api(`/runs/${r.id}/share`, { method: "POST", body: { enabled: true } });
       frame(...scorecard(r, `${origin}/share/${share.share_token}`),
-        r.summary.failures.length ? h("div", { class: "note small" }, h("strong", {}, "Слабое место: " + r.summary.failures[0].title + ". "), r.summary.failures[0].advice) : null,
+        r.summary.failures.length ? h("div", { class: "note small" }, h("strong", {}, tr("Слабое место: ") + tr(r.summary.failures[0].title) + ". "), r.summary.failures[0].advice) : null,
         h("div", {}, h("button", { class: "btn sm ghost", type: "button", onclick: form }, "← Проверить ещё раз")));
     } catch (e) { clear(out).append(errorNote(e)); }
   }

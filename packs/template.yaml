@@ -6,6 +6,8 @@ name: Мой домен
 domain: Отрасль
 language: ru
 description: Что проверяет этот пакет.
+# i18n:                       # необязательно: название и описание на других языках интерфейса
+#   en: {name: My domain, domain: Industry, description: What this pack tests.}
 
 ontology:
   entity_types:               # необязательно, но помогает читать граф

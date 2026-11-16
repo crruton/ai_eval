@@ -93,11 +93,11 @@ CATEGORIES: dict[str, dict] = {
 }
 
 NUM_WORDS = {
-    0: ["ноль"], 1: ["один", "одна", "одного"], 2: ["два", "две", "двух", "двое"],
-    3: ["три", "трех", "трое"], 4: ["четыре", "четырех", "четверо"],
-    5: ["пять", "пяти", "пятеро"], 6: ["шесть", "шести"], 7: ["семь", "семи"],
-    8: ["восемь", "восьми"], 9: ["девять", "девяти"], 10: ["десять", "десяти"],
-    11: ["одиннадцать"], 12: ["двенадцать"],
+    0: ["ноль", "zero"], 1: ["один", "одна", "одного", "one"], 2: ["два", "две", "двух", "двое", "two"],
+    3: ["три", "трех", "трое", "three"], 4: ["четыре", "четырех", "четверо", "four"],
+    5: ["пять", "пяти", "пятеро", "five"], 6: ["шесть", "шести", "six"], 7: ["семь", "семи", "seven"],
+    8: ["восемь", "восьми", "eight"], 9: ["девять", "девяти", "nine"], 10: ["десять", "десяти", "ten"],
+    11: ["одиннадцать", "eleven"], 12: ["двенадцать", "twelve"],
 }
 
 
@@ -378,7 +378,7 @@ def gen_latest(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
             "required": [_fact(kg, latest.o)],
             "forbidden": [_fact(kg, o) for o in stale],
             "support_docs": _docs([latest]),
-            "gold_answer": f"{kg.nodes[latest.o].name} (с {latest.attrs[date_attr]})",
+            "gold_answer": f"{kg.nodes[latest.o].name} ({latest.attrs[date_attr]})",
             "operation": f"последняя версия связи {rel} по {date_attr}",
             "subgraph": _subgraph(kg, roles, versions),
         })
@@ -418,7 +418,7 @@ def gen_centrality(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
             "required": [_fact(kg, top)],
             "forbidden": [_fact(kg, n) for n in forbidden_nodes],
             "support_docs": _docs(edges) + fdocs,
-            "gold_answer": f"{kg.nodes[top].name} (посредничество {ranked[0][1]:.1f})",
+            "gold_answer": f"{kg.nodes[top].name} ({ranked[0][1]:.1f})",
             "operation": f"центральность по посредничеству на связях {rel}",
             "subgraph": _subgraph(kg, roles, edges),
         })

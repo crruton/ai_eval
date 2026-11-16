@@ -3,7 +3,6 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile}
     ports: ["8080:8080"]
     env_file: .env
-    user: "65534:65534"
     volumes:
       - aieval-data:/data
       # свои доменные пакеты: положите каталог <id>/pack.yaml рядом со встроенными

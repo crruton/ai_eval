@@ -1,6 +1,12 @@
 // Общий модуль: API-клиент, DOM-помощники, графики, граф, компонент отчёта.
 // Используется приложением, публичным отчётом и виджетами.
 
+import { tr, plural, lang, locale, LANGS, setLang, translateTree } from "./i18n.js";
+export { tr, plural, lang, translateTree };
+
+/** Название, описание и домен пакета на языке интерфейса, если пакет их даёт. */
+export const loc = (pack, field) => (pack.i18n && pack.i18n[lang] && pack.i18n[lang][field]) || pack[field];
+
 let bearer = null;
 export function setToken(t) { bearer = t; }
 
@@ -30,10 +36,11 @@ export async function api(path, { method = "GET", body, raw = false } = {}) {
 function put(el, kids) {
   for (const kid of kids.flat(Infinity)) {
     if (kid === null || kid === undefined || kid === false) continue;
-    Node.prototype.appendChild.call(el, kid.nodeType ? kid : document.createTextNode(String(kid)));
+    Node.prototype.appendChild.call(el, kid.nodeType ? kid : document.createTextNode(tr(String(kid))));
   }
 }
 Element.prototype.append = function (...kids) { put(this, kids); };
+const TRANSLATED_ATTRS = new Set(["placeholder", "title", "aria-label"]);
 export function h(tag, attrs, ...kids) {
   const svg = ["svg", "g", "line", "circle", "rect", "text", "path", "title", "polygon"].includes(tag);
   const el = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
@@ -44,7 +51,7 @@ export function h(tag, attrs, ...kids) {
     else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
     else if (k === "value" && !svg) el.value = v;
     else if (k === "checked" || k === "disabled" || k === "selected") el[k] = !!v;
-    else el.setAttribute(k, v === true ? "" : v);
+    else el.setAttribute(k, v === true ? "" : TRANSLATED_ATTRS.has(k) ? tr(String(v)) : v);
   }
   put(el, kids);
   return el;
@@ -52,11 +59,7 @@ export function h(tag, attrs, ...kids) {
 export const clear = (el) => { el.replaceChildren(); return el; };
 export const pct = (v, d = 0) => (v === null || v === undefined ? "—" : (v * 100).toFixed(d) + "%");
 export const ms = (v) => (v === null || v === undefined ? "—" : v < 10 ? v.toFixed(1) + " мс" : v < 1000 ? Math.round(v) + " мс" : (v / 1000).toFixed(1) + " с");
-export const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
-export const plural = (n, one, few, many) => {
-  const a = Math.abs(n) % 100, b = a % 10;
-  return n + " " + (a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many);
-};
+export const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 
 export function toast(text) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());
@@ -70,7 +73,7 @@ export function errorNote(e) {
 }
 export async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("Скопировано"); }
-  catch (e) { prompt("Скопируйте вручную:", text); }
+  catch (e) { prompt(tr("Скопируйте вручную:"), text); }
 }
 /** Кнопка, которая блокируется на время асинхронного действия. */
 export function actionBtn(label, cls, fn) {
@@ -101,12 +104,18 @@ export function themeToggle() {
   }, "Тема");
 }
 
+/** Переключатель языка: RU / EN. Выбор запоминается в браузере. */
+export function langToggle() {
+  return h("select", { "aria-label": "Язык", style: { width: "auto", padding: "4px 6px", fontSize: "13px" }, onchange: (e) => setLang(e.target.value) },
+    Object.keys(LANGS).map((id) => h("option", { value: id, selected: id === lang }, id.toUpperCase())));
+}
+
 // --- подсказка при наведении -----------------------------------------------
 let tipEl = null;
 function tip(target, text) {
   const show = (e) => {
     if (!tipEl) { tipEl = h("div", { class: "tip", role: "tooltip" }); document.body.append(tipEl); }
-    tipEl.textContent = typeof text === "function" ? text() : text;
+    tipEl.textContent = tr(typeof text === "function" ? text() : text);
     tipEl.classList.remove("hidden");
     const r = target.getBoundingClientRect();
     const x = e && e.clientX ? e.clientX : r.left + r.width / 2;
@@ -125,7 +134,7 @@ function tip(target, text) {
 export function bars(items, { pair = false } = {}) {
   return h("div", { class: "bars", role: "list" }, items.map((it) => {
     const row = h("div", { class: "bar" + (pair ? " pair" : ""), role: "listitem", tabindex: "0",
-      "aria-label": `${it.label}: ${pct(it.value)}${it.note ? ", " + it.note : ""}` },
+      "aria-label": `${tr(it.label)}: ${pct(it.value)}${it.note ? ", " + it.note : ""}` },
       h("span", { class: "name" }, it.label),
       h("span", {},
         h("div", { class: "track" }, h("div", { class: "fill", style: { width: Math.max(0, (it.value || 0) * 100) + "%" } })),
@@ -269,7 +278,7 @@ export function caseGraph(sub, covered) {
         h("text", { x: p.x, y: p.y + 4, "text-anchor": "middle", style: { stroke: "none", fill: ok ? "var(--good)" : "var(--muted)", fontWeight: 700 } }, ok ? "✓" : "?")];
     },
   });
-  svg.setAttribute("aria-label", "Подграф рассуждения кейса");
+  svg.setAttribute("aria-label", tr("Подграф рассуждения кейса"));
   return h("div", {}, svg, h("div", { class: "legend", style: { marginTop: "6px" } },
     h("span", {}, "○ из вопроса"), h("span", {}, "✓ найдено в ответе или контекстах"),
     h("span", {}, "? не найдено"), h("span", {}, "✕ запрещённый ответ")));
@@ -286,7 +295,7 @@ export function packGraph(view) {
     W, H, edgeLabels: n <= 30, labelAll: n <= 70,
     nodeEl: (nd, p) => h("circle", { cx: p.x, cy: p.y, r: 7, fill: color(nd.type), stroke: "var(--surface)", "stroke-width": 2 }),
   });
-  svg.setAttribute("aria-label", `Граф знаний: ${n} узлов, ${view.edges.length} связей`);
+  svg.setAttribute("aria-label", tr(`Граф знаний: ${n} узлов, ${view.edges.length} связей`));
   return h("div", {},
     h("div", { class: "legend", style: { marginBottom: "8px" } },
       top.map((t) => h("span", {}, h("i", { class: "sw", style: { background: color(t) } }), t)),
@@ -381,7 +390,7 @@ export function resultsTable(results) {
   };
   const draw = () => {
     const rows = results.filter((r) => (!cat || r.category === cat) && (!state || (state === "pass" ? r.passed : state === "err" ? !!r.error : !r.passed)));
-    count.textContent = `Показано ${rows.length} из ${results.length}`;
+    count.textContent = tr(`Показано ${rows.length} из ${results.length}`);
     clear(body).append(...rows.map((r) => {
       const tr = h("tr", { class: "click", tabindex: "0", onclick: () => open(r), onkeydown: (e) => e.key === "Enter" && open(r) },
         h("td", {}, r.question, r.error ? h("div", { class: "small", style: { color: "var(--bad)" } }, r.error) : null),

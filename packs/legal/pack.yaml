@@ -8,6 +8,12 @@ description: >-
   редакции внутренних норм, полномочия подписантов, конфликт интересов, цепочка
   процессуальных событий, реестр кредиторов. Все лица, дела и документы вымышлены.
 
+i18n:
+  en:
+    name: "Legal Tech — contracts, disputes, compliance"
+    domain: Legal
+    description: "Contract work and litigation: structure of an act, parties and jurisdiction, versions of internal rules, signatory authority, conflicts of interest, procedural chains, creditor registers. Content is in Russian; everything is fictional."
+
 ontology:
   entity_types:
     Act: {label: Акт / раздел}

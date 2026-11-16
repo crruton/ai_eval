@@ -181,7 +181,7 @@ class HttpConnector:
             return {"answer": answer, "contexts": contexts, "latency_ms": round(latency, 1),
                     "error": None, "raw": raw[:4000]}
         except UnsafeURL as ex:
-            return self._fail(str(ex).capitalize(), started, raw)
+            return self._fail(str(ex)[:1].upper() + str(ex)[1:], started, raw)
         except ConnectorError as ex:
             return self._fail(str(ex), started, raw)
         except httpx.TimeoutException:

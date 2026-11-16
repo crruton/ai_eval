@@ -7,6 +7,12 @@ description: >-
   Базовый набор из исходного ноутбука «14 unit-тестов для RAG»: по одному-трём кейсам
   на каждую графовую способность. С него удобно начинать — он маленький и наглядный.
 
+i18n:
+  en:
+    name: "Core — 14 traps for a naive RAG (Russian)"
+    domain: General
+    description: "The base suite from the original notebook, in Russian: one to three cases per graph capability."
+
 ontology:
   entity_types:
     Project: {label: Проект}

@@ -7,6 +7,12 @@ description: >-
   Цепочки владения и конечные бенефициары, направление сделок M&A, тарифы и версии условий,
   агрегация контрагентов, скрытые ограничения по продуктам. Все компании вымышлены.
 
+i18n:
+  en:
+    name: "Finance — ownership structure and products"
+    domain: Finance
+    description: "Ownership chains and ultimate beneficiaries, direction of M&A deals, rates and versions of terms, counterparty aggregation, hidden product restrictions. Content is in Russian; all companies are fictional."
+
 ontology:
   entity_types:
     Company: {label: Компания}

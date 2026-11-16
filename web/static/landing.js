@@ -1,7 +1,8 @@
 // Лендинг: живые данные о пакетах и категориях берутся из API, пример отчёта — статичный.
-import { h, clear, pct, plural, themeToggle, bars, ring } from "./ui.js";
+import { h, clear, translateTree, langToggle, themeToggle, bars, ring } from "./ui.js";
 
-document.getElementById("theme").replaceWith(themeToggle());
+translateTree();
+document.getElementById("theme").replaceWith(langToggle(), themeToggle());
 document.getElementById("snippet").textContent = `<script src="${location.origin}/embed.js"\n  data-widget="check" data-pack="legal"></script>`;
 
 // Пример отчёта наивного RAG на пакете Core (значения из реального прогона демо-цели).
