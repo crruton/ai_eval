@@ -9,7 +9,7 @@ from collections import Counter
 import httpx
 
 from .scoring import stem, tokens
-from .security import SecretBox, UnsafeURL, check_url
+from .security import SecretBox, UnsafeURL, check_url, pin
 
 PRESETS = [
     {"id": "simple", "name": "Простой JSON",
@@ -132,20 +132,28 @@ class HttpConnector:
     def close(self):
         self.client.close()
 
+    def build_request(self, case: dict) -> httpx.Request:
+        """Запрос к RAG. В публичном режиме — на заранее проверенный IP, с исходным именем в Host и SNI."""
+        cfg = self.cfg
+        url, extra, ext = cfg["url"], {}, {}
+        ip = check_url(url, self.allow_private)
+        if ip:
+            url, host = pin(url, ip)
+            extra, ext = {"Host": host}, {"sni_hostname": host.rsplit(":", 1)[0] if host.count(":") == 1 else host}
+        payload = _fill(json.loads(cfg["body"]), {"question": case["question"], "case_id": case["id"]})
+        if cfg["method"] == "GET":
+            params = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+                      for k, v in payload.items()} if isinstance(payload, dict) else {}
+            return self.client.build_request("GET", url, params=params, headers={**self.headers, **extra}, extensions=ext)
+        return self.client.build_request("POST", url, json=payload, extensions=ext,
+                                         headers={"Content-Type": "application/json", **self.headers, **extra})
+
     def ask(self, case: dict) -> dict:
         cfg = self.cfg
         started = time.perf_counter()
         raw = None
         try:
-            check_url(cfg["url"], self.allow_private)
-            payload = _fill(json.loads(cfg["body"]), {"question": case["question"], "case_id": case["id"]})
-            headers = {"Content-Type": "application/json", **self.headers}
-            if cfg["method"] == "GET":
-                params = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-                          for k, v in payload.items()} if isinstance(payload, dict) else {}
-                req = self.client.build_request("GET", cfg["url"], params=params, headers=self.headers)
-            else:
-                req = self.client.build_request("POST", cfg["url"], json=payload, headers=headers)
+            req = self.build_request(case)
             resp = self.client.send(req, stream=True)
             try:
                 chunks, size = [], 0
