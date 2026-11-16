@@ -313,6 +313,8 @@ const TIPS = {
   recall: "Средняя доля обязательных фактов, найденных в ответе.",
   ctx: "Доля нужных документов, которые RAG вернул в контекстах. Считается, только если RAG отдаёт контексты.",
   path: "Доля узлов эталонного пути по графу, которые видны в ответе или контекстах.",
+  judge: "Pass Rate, если засчитать ответы, которые строгая сверка по фактам отклонила, а модель-судья признала верными по смыслу. Строгая оценка при этом не меняется.",
+  stability: "Доля кейсов, по которым все попытки дали один и тот же итог. Низкая стабильность значит, что RAG отвечает на один вопрос по-разному.",
 };
 function kpi(label, value, sub, hint) {
   const el = h("div", { class: "kpi", tabindex: hint ? "0" : null }, h("div", { class: "l" }, label), h("div", { class: "v" }, value), sub ? h("div", { class: "s" }, sub) : null);
@@ -330,6 +332,8 @@ export function summaryBlocks(s) {
     kpi("Fact Recall", pct(s.fact_recall), "найдено фактов", TIPS.recall),
     kpi("Context Recall", pct(s.context_recall), s.context_recall === null ? "RAG не отдаёт контексты" : "нужных документов", TIPS.ctx),
     kpi("Path Coverage", pct(s.path_coverage), "узлов пути", TIPS.path),
+    s.judge ? kpi("С учётом LLM-судьи", pct(s.judge.pass_rate), `судья засчитал ${s.judge.rescued} из ${s.judge.judged}`, TIPS.judge) : null,
+    s.stability ? kpi("Стабильность", pct(s.stability.stability), `${s.stability.repeats} попытки · нестабильных кейсов: ${s.stability.flaky_cases.length}`, TIPS.stability) : null,
     kpi("Задержка p95", ms(s.latency_p95), "p50 " + ms(s.latency_p50)),
     s.errors ? kpi("Ошибки вызова", String(s.errors), "кейсов без ответа") : null);
   const cats = h("div", { class: "card" }, h("h3", { style: { marginBottom: "10px" } }, "Pass Rate по графовым способностям"),
@@ -355,6 +359,10 @@ export function caseDetail(r) {
       h("span", { class: "small muted" }, `${plural(r.hops, "переход", "перехода", "переходов")} · ${ms(r.latency_ms)}`)),
       h("h2", { style: { marginTop: "8px" } }, r.question)),
     r.error ? h("div", { class: "note err" }, "RAG не ответил: " + r.error) : null,
+    r.judge ? h("div", { class: "note " + (r.judge.passed ? "ok" : "") }, h("strong", {}, r.judge.passed ? "LLM-судья: ответ верен по смыслу. " : "LLM-судья: ответ неверен. "), r.judge.reason) : null,
+    r.attempts ? h("div", {}, h("h3", { style: { marginBottom: "6px" } }, "Попытки"),
+      h("ul", { class: "facts" }, r.attempts.map((a) => h("li", {}, h("span", { class: "badge " + (a.passed ? "good" : "bad") }, a.passed ? "✓" : "✕"),
+        h("span", { class: "small" }, a.error || a.answer.slice(0, 220) || "— пусто —"))))) : null,
     h("div", {}, h("h3", {}, "Ответ RAG"), h("div", { class: "answer", style: { marginTop: "6px" } }, r.answer || "— пусто —")),
     h("div", {}, h("h3", { style: { marginBottom: "6px" } }, `Факты · Fact Recall ${pct(r.fact_recall)}`),
       h("ul", { class: "facts" },
@@ -398,7 +406,8 @@ export function resultsTable(results) {
         h("td", { class: "num" }, r.hops),
         h("td", { class: "num" }, h("span", { class: "mini" }, h("i", { style: { width: r.fact_recall * 100 + "%" } })), pct(r.fact_recall)),
         h("td", { class: "num" }, r.forbidden_hits ? h("span", { class: "badge warn" }, "⚠ " + r.forbidden_hits) : "0"),
-        h("td", { class: "nowrap" }, verdict(r.passed)),
+        h("td", { class: "nowrap" }, verdict(r.passed), r.stable === false ? h("span", { class: "badge warn", style: { marginLeft: "4px" } }, "≈ нестабилен") : null,
+          r.judge && r.judge.passed ? h("span", { class: "badge", style: { marginLeft: "4px" }, title: "LLM-судья признал ответ верным по смыслу" }, "судья: верно") : null),
         h("td", { class: "num" }, ms(r.latency_ms)));
       return tr;
     }));

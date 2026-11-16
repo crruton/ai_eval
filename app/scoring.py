@@ -209,6 +209,30 @@ def summarize(results: list[dict], settings: dict) -> dict:
     }
 
 
+def stability(results: list[dict]) -> dict:
+    """Насколько одинаково RAG отвечает на один и тот же вопрос при повторах."""
+    by_case: dict[str, list[bool]] = {}
+    for r in results:
+        by_case.setdefault(r["case_id"], []).append(bool(r["passed"]))
+    repeats = max((len(v) for v in by_case.values()), default=1)
+    flaky = sorted(c for c, v in by_case.items() if len(set(v)) > 1)
+    always = sum(1 for v in by_case.values() if all(v))
+    return {"repeats": repeats, "cases": len(by_case), "flaky_cases": flaky,
+            "stability": round(1 - len(flaky) / len(by_case), 4) if by_case else 1.0,
+            "always_passed": always, "never_passed": sum(1 for v in by_case.values() if not any(v))}
+
+
+def judge_summary(results: list[dict]) -> dict | None:
+    """Pass Rate с учётом LLM-судьи: к пройденным добавляются ответы, которые судья признал верными."""
+    judged = [r for r in results if r.get("judge")]
+    if not judged:
+        return None
+    rescued = sum(1 for r in judged if r["judge"]["passed"] and not r["passed"])
+    passed = sum(1 for r in results if r["passed"])
+    return {"judged": len(judged), "rescued": rescued,
+            "pass_rate": round((passed + rescued) / len(results), 4) if results else 0.0}
+
+
 def compare(a: list[dict], b: list[dict], sa: dict, sb: dict) -> dict:
     """Сравнение двух прогонов по общим кейсам."""
     ra, rb = {r["case_id"]: r for r in a}, {r["case_id"]: r for r in b}

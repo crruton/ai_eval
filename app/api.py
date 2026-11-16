@@ -23,7 +23,7 @@ from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normaliz
 from .db import DB, dumps, loads, new_id, now
 from .generators import CATEGORIES
 from .jobs import Extractor, Janitor, file_text
-from .llm import DEFAULT_CLAUDE_MODEL, PROVIDERS, make_llm
+from .llm import DEFAULT_CLAUDE_MODEL, PROVIDERS, LLMConfig, make_llm
 from .mailer import Mailer
 from .packs import Pack, PackError, PackRegistry, load_custom, merge_settings, parse_overlay
 from .runner import INSERT_RESULT, Runner, finalize, result_row
@@ -71,7 +71,11 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         secret = key_file.read_text().strip()
     box = SecretBox(secret)
     registry = PackRegistry(cfg.packs_dir)
-    runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout)
+    def judge_factory(params: dict, key: str):
+        return llm_factory(LLMConfig(params["provider"], params.get("model", ""), api_key=key,
+                                     base_url=params.get("base_url", "")), cfg.allow_private_targets)
+
+    runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout, judge_factory)
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
     janitor = Janitor(db, cfg.guest_ttl_days)
     mailer = Mailer(cfg)
@@ -254,7 +258,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 "kinds": KINDS, "allow_registration": cfg.allow_registration, "allow_guests": cfg.allow_guests,
                 "allow_private_targets": cfg.allow_private_targets, "public_url": cfg.public_url,
                 "terms_url": cfg.terms_url, "privacy_url": cfg.privacy_url, "contact_email": cfg.contact_email,
-                "mail_enabled": mailer.enabled, "require_verified_email": cfg.require_verified_email}
+                "mail_enabled": mailer.enabled, "require_verified_email": cfg.require_verified_email,
+                "server_llm": bool(cfg.extract_provider)}
 
     @app.post("/v1/auth/register")
     def register(request: Request, response: Response, body: dict = Body(...)):
@@ -826,6 +831,9 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                "error": r["error"], "total": r["total"], "done": r["done"], "summary": loads(r["summary"]),
                "created_at": r["created_at"], "started_at": r["started_at"], "finished_at": r["finished_at"],
                "share_token": r["share_token"]}
+        opts = loads(r["options"], {})
+        out["repeats"] = opts.get("repeats", 1)
+        out["judge"] = bool(opts.get("judge"))
         if with_suite_info:
             suite = loads(r["suite"])
             out.update({"pack_id": suite["pack_id"], "pack_name": suite["pack_name"], "settings": suite["settings"]})
@@ -868,10 +876,23 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(422, "Выберите подключение")
         check_quota(user)
         suite = narrowed_suite(user, project, body)
+        repeats = max(1, min(int(body.get("repeats") or 1), 5))
+        options, secret = {"repeats": repeats}, None
+        if body.get("judge"):
+            # Судья — модель сервиса либо ключ Anthropic, переданный с этим запросом (удаляется по завершении прогона)
+            own_key = str(body.get("judge_api_key") or "")
+            if own_key:
+                options["judge"], secret = {"provider": "anthropic", "model": ""}, box.seal(own_key)
+            elif server_llm_for(user):
+                options["judge"] = {"provider": cfg.extract_provider, "model": cfg.extract_model, "base_url": cfg.extract_base_url}
+                secret = box.seal(cfg.extract_api_key) if cfg.extract_api_key else None
+            else:
+                err(422, "Для LLM-судьи нужна модель: на сервере она не настроена — передайте ключ Anthropic API")
+            require_verified(user, "использовать модель")
         rid = new_id()
-        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at) "
-             "VALUES (?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], target["id"], target["name"], target["kind"],
-             "queued", len(suite["cases"]), dumps(suite), now())
+        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, options, secret) "
+             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], target["id"], target["name"], target["kind"],
+             "queued", len(suite["cases"]) * repeats, dumps(suite), now(), dumps(options), secret)
         runner.notify()
         return run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
 
@@ -932,10 +953,20 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     def result_rows(rid: str, suite: dict | None = None) -> list[dict]:
         cases = {c["id"]: c for c in (suite or {}).get("cases", [])}
         out = []
-        for r in db.q("SELECT * FROM results WHERE run_id=? ORDER BY category, case_id", rid):
+        attempts: dict[str, list] = {}
+        rows = db.q("SELECT * FROM results WHERE run_id=? ORDER BY category, case_id, repeat", rid)
+        for r in rows:
+            attempts.setdefault(r["case_id"], []).append(
+                {"repeat": r["repeat"], "passed": bool(r["passed"]), "answer": (r["answer"] or "")[:1500], "error": r["error"]})
+        for r in rows:
+            if r["repeat"]:
+                continue   # в таблице — первая попытка; остальные лежат в attempts
             row = {"case_id": r["case_id"], "category": r["category"], "hops": r["hops"], "question": r["question"],
                    "answer": r["answer"], "contexts": loads(r["contexts"], []), "latency_ms": r["latency_ms"],
                    "error": r["error"], **loads(r["score"])}
+            if len(attempts[r["case_id"]]) > 1:
+                row["attempts"] = attempts[r["case_id"]]
+                row["stable"] = len({a["passed"] for a in attempts[r["case_id"]]}) == 1
             case = cases.get(r["case_id"])
             if case:  # после прогона эталон раскрывается: без него результат не отладить
                 row.update({"gold_answer": case["gold_answer"], "operation": case["operation"],

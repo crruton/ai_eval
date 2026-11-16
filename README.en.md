@@ -61,7 +61,9 @@ answers as a file, or use the executable / a self-hosted install.
 
 Plus breakdowns by 13 graph capabilities and by reasoning depth, a failure profile with
 recommendations, a per-case view with the reasoning subgraph, run comparison, export
-(JSON / CSV / Markdown) and a public link. Scoring is deterministic, with no LLM judge.
+(JSON / CSV / Markdown) and a public link. The main score is deterministic. Each question can be
+asked up to five times to measure **stability**, and an optional **LLM judge** re-checks failed
+answers for paraphrases without changing the strict score.
 
 ## Domain packs and languages
 
@@ -97,5 +99,8 @@ start-up checks. The runbook — backups, upgrades, metrics, admin commands, abu
 ```bash
 AIEVAL_KEY=ak_... python tools/aieval_ci.py --url $HOST --project $PROJECT --target $TARGET --min-score 70
 ```
+
+A ready-made GitHub Action is included: `uses: crruton/ai_eval@main` with `url`, `api-key`,
+`project`, `target`, `min-score`, `repeats`.
 
 API reference: `/v1/docs`. Tests: `pip install -r requirements-dev.txt && pytest`.

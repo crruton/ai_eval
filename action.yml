@@ -1,0 +1,22 @@
+name: AI Eval — graph-based RAG check
+description: Run an AI Eval suite against your RAG and fail the job if the graph score drops below a threshold.
+branding: {icon: share-2, color: blue}
+inputs:
+  url: {description: "Address of the AI Eval service, e.g. https://aieval.example.com", required: true}
+  api-key: {description: "AI Eval API key (create it under Account & API; pass it from a secret)", required: true}
+  project: {description: "Project id", required: true}
+  target: {description: "Connection (target) id", required: true}
+  min-score: {description: "Fail below this graph score (0-100)", default: "70"}
+  repeats: {description: "Ask every question N times (1-5) to measure stability", default: "1"}
+  min-stability: {description: "With repeats: fail if the share of stable cases is below this (0-1)", default: "0"}
+  categories: {description: "Comma-separated categories to run (default: all enabled)", default: ""}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        AIEVAL_KEY: ${{ inputs.api-key }}
+      run: |
+        python3 "${{ github.action_path }}/tools/aieval_ci.py" --url "${{ inputs.url }}" --project "${{ inputs.project }}" \
+          --target "${{ inputs.target }}" --min-score "${{ inputs.min-score }}" --repeats "${{ inputs.repeats }}" \
+          --min-stability "${{ inputs.min-stability }}" ${{ inputs.categories && format('--categories "{0}"', inputs.categories) || '' }}

@@ -7,17 +7,34 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .connectors import ConnectorError, make_connector
 from .db import DB, dumps, loads, now
-from .scoring import score_case, summarize
+from pydantic import BaseModel, Field
+
+from .scoring import judge_summary, score_case, stability, summarize
 from .security import SecretBox
 
 log = logging.getLogger("aieval.runner")
 
-INSERT_RESULT = ("INSERT OR REPLACE INTO results (run_id, case_id, category, hops, question, answer, contexts, "
-                 "latency_ms, error, score, passed) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+INSERT_RESULT = ("INSERT OR REPLACE INTO results (run_id, case_id, repeat, category, hops, question, answer, contexts, "
+                 "latency_ms, error, score, passed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+MAX_JUDGED = 300   # потолок обращений к судье за один прогон
+
+JUDGE_SYSTEM = """Ты проверяешь ответ системы вопросов и ответов. Автоматическая сверка по ключевым фактам \
+его не засчитала — возможно, только из-за другой формулировки. Реши, верен ли ответ по существу.
+
+Ответ верен, если он сообщает то же, что эталон: все обязательные факты переданы (можно другими словами, \
+синонимами, в другом порядке), и нет утверждений, противоречащих эталону или входящих в список запрещённых.
+Ответ неверен, если хотя бы один обязательный факт отсутствует или заменён другим, если ответ уклончив \
+(«недостаточно данных») или если он утверждает запрещённое.
+Суди только по эталону, не по своим знаниям. Причину дай одной короткой фразой на языке вопроса."""
 
 
-def result_row(run_id: str, case: dict, reply: dict, score: dict) -> tuple:
-    return (run_id, case["id"], case["category"], case["hops"], case["question"],
+class Verdict(BaseModel):
+    correct: bool = Field(description="true, если ответ по существу совпадает с эталоном")
+    reason: str = Field(description="Одна короткая фраза: почему")
+
+
+def result_row(run_id: str, case: dict, reply: dict, score: dict, repeat: int = 0) -> tuple:
+    return (run_id, case["id"], repeat, case["category"], case["hops"], case["question"],
             (reply.get("answer") or "")[:20000], dumps((reply.get("contexts") or [])[:30]),
             reply.get("latency_ms"), reply.get("error"), dumps(score), 1 if score["passed"] else 0)
 
@@ -28,14 +45,22 @@ def finalize(db: DB, run_id: str, suite: dict, status: str = "done", error: str 
     flat = [{"case_id": r["case_id"], "category": r["category"], "hops": r["hops"],
              "latency_ms": r["latency_ms"], "error": r["error"], **loads(r["score"])} for r in rows]
     summary = summarize(flat, suite["settings"])
+    stab = stability(flat)
+    if stab["repeats"] > 1:
+        summary["stability"] = stab
+    judged = judge_summary(flat)
+    if judged:
+        summary["judge"] = judged
     db.x("UPDATE runs SET status=?, error=?, summary=?, done=?, finished_at=? WHERE id=?",
          status, error, dumps(summary), len(rows), now(), run_id)
     return summary
 
 
 class Runner:
-    def __init__(self, db: DB, box: SecretBox, allow_private: bool, max_bytes: int, workers: int = 2, timeout: int = 3600):
+    def __init__(self, db: DB, box: SecretBox, allow_private: bool, max_bytes: int, workers: int = 2, timeout: int = 3600,
+                 judge_factory=None):
         self.db, self.box, self.timeout = db, box, timeout
+        self.judge_factory = judge_factory   # (параметры судьи, ключ) → модель; None — судья недоступен
         self.allow_private, self.max_bytes = allow_private, max_bytes
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -95,13 +120,16 @@ class Runner:
             return
         docs = {d["id"]: d["text"] for d in suite["documents"]}
         cases = suite["cases"]
+        options = loads(run["options"], {}) if "options" in run.keys() else {}
+        repeats = max(1, min(int(options.get("repeats") or 1), 5))
+        work = [(rep, case) for rep in range(repeats) for case in cases]
         done, started, timed_out = 0, now(), False
         try:
             with ThreadPoolExecutor(max_workers=conn.concurrency) as pool:
-                for case, reply in zip(cases, pool.map(conn.ask, cases)):
+                for (rep, case), reply in zip(work, pool.map(conn.ask, [c for _, c in work])):
                     score = score_case(case, reply.get("answer") or "", reply.get("contexts"),
                                        suite["settings"], docs)
-                    self.db.x(INSERT_RESULT, *result_row(run_id, case, reply, score))
+                    self.db.x(INSERT_RESULT, *result_row(run_id, case, reply, score, rep))
                     done += 1
                     self.db.x("UPDATE runs SET done=? WHERE id=? AND status='running'", done, run_id)
                     timed_out = now() - started > self.timeout
@@ -116,12 +144,49 @@ class Runner:
             return
         if timed_out:
             finalize(self.db, run_id, suite, status="failed",
-                     error=f"Прогон остановлен: превышено время выполнения ({self.timeout // 60} мин). Оценено {done} из {len(cases)} кейсов.")
+                     error=f"Прогон остановлен: превышено время выполнения ({self.timeout // 60} мин). Оценено {done} из {len(work)} кейсов.")
             return
+        if options.get("judge"):
+            self.judge(run, options, {c["id"]: c for c in cases})
+        self.db.x("UPDATE runs SET secret=NULL WHERE id=?", run_id)
         errors = self.db.one("SELECT COUNT(*) c FROM results WHERE run_id=? AND error IS NOT NULL", run_id)["c"]
-        if cases and errors == len(cases):
+        if cases and errors == len(work):
             first = self.db.one("SELECT error FROM results WHERE run_id=? LIMIT 1", run_id)["error"]
             finalize(self.db, run_id, suite, status="failed",
                      error=f"RAG не ответил ни на один вопрос. Первая ошибка: {first}")
         else:
             finalize(self.db, run_id, suite)
+
+    def judge(self, run, options: dict, cases: dict) -> None:
+        """Перепроверка непройденных ответов моделью. Итог сверки не меняется — вердикт хранится рядом."""
+        if self.judge_factory is None:
+            return
+        try:
+            llm = self.judge_factory(options["judge"], self.box.open(run["secret"]) if run["secret"] else "")
+        except Exception as ex:  # noqa: BLE001 — нет судьи — прогон всё равно завершается
+            self.db.x("UPDATE runs SET error=? WHERE id=?", f"LLM-судья недоступен: {ex}", run["id"])
+            return
+        rows = self.db.q("SELECT * FROM results WHERE run_id=? AND passed=0 AND error IS NULL AND answer<>'' LIMIT ?",
+                         run["id"], MAX_JUDGED)
+        try:
+            for r in rows:
+                case = cases.get(r["case_id"])
+                if not case:
+                    continue
+                user = (f"Вопрос: {case['question']}\n\nЭталонный ответ: {case['gold_answer']}\n"
+                        f"Обязательные факты: {'; '.join(f['label'] for f in case['required']) or '—'}\n"
+                        f"Запрещённые утверждения: {'; '.join(f['label'] for f in case['forbidden']) or '—'}\n\n"
+                        f"Ответ системы:\n{(r['answer'] or '')[:6000]}")
+                try:
+                    verdict: Verdict = llm.complete(JUDGE_SYSTEM, user, Verdict)
+                except Exception as ex:  # noqa: BLE001 — один сбой судьи не останавливает остальные
+                    self.db.x("UPDATE runs SET error=? WHERE id=?", f"LLM-судья: {ex}", run["id"])
+                    break
+                score = loads(r["score"])
+                score["judge"] = {"passed": bool(verdict.correct), "reason": verdict.reason[:300]}
+                self.db.x("UPDATE results SET score=? WHERE run_id=? AND case_id=? AND repeat=?",
+                          dumps(score), r["run_id"], r["case_id"], r["repeat"])
+                if self._cancelled(run["id"]):
+                    break
+        finally:
+            llm.close()

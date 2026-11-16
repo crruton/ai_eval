@@ -321,6 +321,11 @@ def build_generators(edges: list[dict], node_types: dict[str, str], design: dict
                          "require": "path", "leaf_only": True, "min_hops": 2,
                          "question": ("Восстанови полную цепочку «{label}» от «{start}» до самого верхнего уровня." if ru else
                                       "Trace the full “{label}” chain from “{start}” up to the top level.").replace("{label}", d.label)})
+        if r == "NEXT":   # последовательность событий: что непосредственно предшествовало
+            gens.append({"id": "auto-causal-next", "kind": "path", "category": "causal", "path": ["~NEXT"], "forbid_path": ["~NEXT", "~NEXT"],
+                         "question": ("Какое событие непосредственно предшествовало событию «{start}»?" if ru else
+                                      "Which event immediately preceded the event “{start}”?")})
+            continue
         # направленность: узел одновременно и субъект, и объект одной связи
         if any((n, r) in in_by for (n, rr) in out_by if rr == r):
             gens.append({"id": f"auto-dir-{r.lower()}", "kind": "path", "category": "directionality", "path": [r], "forbid_path": [f"~{r}"],

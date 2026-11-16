@@ -65,6 +65,20 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS extractions_by_status ON extractions(status, created_at);
     CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires_at);
     """,
+    # Повторы прогона: у результата появляется номер попытки, он входит в первичный ключ.
+    """
+    CREATE TABLE results_v2 (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL, repeat INTEGER NOT NULL DEFAULT 0,
+      category TEXT NOT NULL, hops INTEGER NOT NULL, question TEXT NOT NULL,
+      answer TEXT, contexts TEXT, latency_ms REAL, error TEXT, score TEXT NOT NULL,
+      passed INTEGER NOT NULL, PRIMARY KEY (run_id, case_id, repeat));
+    INSERT INTO results_v2 (run_id, case_id, repeat, category, hops, question, answer, contexts, latency_ms, error, score, passed)
+      SELECT run_id, case_id, 0, category, hops, question, answer, contexts, latency_ms, error, score, passed FROM results;
+    DROP TABLE results;
+    ALTER TABLE results_v2 RENAME TO results;
+    ALTER TABLE runs ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE runs ADD COLUMN secret TEXT;
+    """,
 ]
 
 

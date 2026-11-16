@@ -1,6 +1,7 @@
 // Английский словарь интерфейса. Ключ — русская строка из кода; {} — подставляемое значение.
 // Собран из исходников; проверяется тестом на непереведённые строки (tests/e2e).
 export const PLURALS = {
+ "кейсу": "case|cases",
  "переход": "hop|hops",
  "прогон": "run|runs",
  "кейс": "case|cases",
@@ -9,6 +10,31 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "С учётом LLM-судьи": "With the LLM judge",
+ "судья засчитал {} из {}": "judge accepted {} of {}",
+ "Стабильность": "Stability",
+ "{} попытки · нестабильных кейсов: {}": "{} attempts · flaky cases: {}",
+ "Pass Rate, если засчитать ответы, которые строгая сверка по фактам отклонила, а модель-судья признала верными по смыслу. Строгая оценка при этом не меняется.": "Pass Rate if answers rejected by the strict fact check but accepted by the model judge as correct in meaning are counted. The strict score itself does not change.",
+ "Доля кейсов, по которым все попытки дали один и тот же итог. Низкая стабильность значит, что RAG отвечает на один вопрос по-разному.": "Share of cases where every attempt gave the same outcome. Low stability means the RAG answers the same question differently.",
+ "LLM-судья: ответ верен по смыслу. ": "LLM judge: the answer is correct in meaning. ",
+ "LLM-судья: ответ неверен. ": "LLM judge: the answer is wrong. ",
+ "Попытки": "Attempts",
+ "≈ нестабилен": "≈ flaky",
+ "LLM-судья признал ответ верным по смыслу": "The LLM judge accepted the answer as correct in meaning",
+ "судья: верно": "judge: correct",
+ "Повторы": "Repeats",
+ "Сколько раз задать каждый вопрос: повторы показывают, стабильно ли отвечает RAG": "How many times to ask each question: repeats show whether the RAG answers consistently",
+ "1 попытка": "1 attempt",
+ "3 попытки": "3 attempts",
+ "5 попыток": "5 attempts",
+ "Ключ Anthropic API для судьи": "Anthropic API key for the judge",
+ "Перепроверить непройденные ответы LLM-судьёй": "Re-check failed answers with an LLM judge",
+ " — засчитывает верные ответы, сформулированные другими словами; строгая оценка не меняется": " — credits correct answers phrased differently; the strict score does not change",
+ "RAG отвечает нестабильно: по {} из {} разные попытки дали разный итог. Такие кейсы отмечены в таблице.": "The RAG answers inconsistently: for {} out of {} different attempts gave different outcomes. These cases are marked in the table.",
+ "Для LLM-судьи нужна модель: на сервере она не настроена — передайте ключ Anthropic API": "The LLM judge needs a model: none is configured on the server — pass an Anthropic API key",
+ "LLM-судья недоступен: {}": "The LLM judge is unavailable: {}",
+ "LLM-судья: {}": "LLM judge: {}",
+
  "Забыли пароль?": "Forgot your password?",
  "Создавая аккаунт, вы принимаете ": "By creating an account you accept the ",
  "условия использования": "terms of use",

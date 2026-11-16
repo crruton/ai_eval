@@ -354,12 +354,22 @@ async function viewProject(pid, tab = "runs") {
       const cmp = h("button", { class: "btn sm", type: "button", disabled: true, onclick: () => { const [a, b] = [...picked]; go(`#/cmp/${b}/${a}`); } }, "Сравнить выбранные (2)");
       const err = h("div");
       const sel = h("select", { style: { width: "auto", minWidth: "220px" }, "aria-label": "Подключение" }, targets.map((t) => h("option", { value: t.id }, `${t.name} — ${t.kind_name}`)));
+      const reps = h("select", { style: { width: "auto" }, "aria-label": "Повторы", title: "Сколько раз задать каждый вопрос: повторы показывают, стабильно ли отвечает RAG" },
+        [[1, "1 попытка"], [3, "3 попытки"], [5, "5 попыток"]].map(([v, t]) => h("option", { value: v }, t)));
+      const judge = h("input", { type: "checkbox" });
+      const judgeKey = h("input", { type: "password", autocomplete: "off", placeholder: "Ключ Anthropic API для судьи", style: { width: "240px" }, class: "hidden" });
+      judge.addEventListener("change", () => judgeKey.classList.toggle("hidden", !judge.checked || S.meta.server_llm));
       const launch = targets.length
-        ? h("div", { class: "card row spread" }, h("div", { class: "row" }, h("strong", {}, "Новый прогон:"), sel,
+        ? h("div", { class: "card stack", style: { gap: "10px" } }, h("div", { class: "row spread" }, h("div", { class: "row" }, h("strong", {}, "Новый прогон:"), sel, reps,
           actionBtn("Запустить", "primary", async () => {
-            try { const run = await api(`/projects/${pid}/runs`, { method: "POST", body: { target_id: sel.value } }); go("#/r/" + run.id); }
-            catch (e) { clear(err).append(errorNote(e)); }
-          })), h("div", { class: "small muted" }, `${plural(project.cases, "кейс", "кейса", "кейсов")} в наборе`))
+            try {
+              const body = { target_id: sel.value, repeats: Number(reps.value), judge: judge.checked };
+              if (judge.checked && judgeKey.value) body.judge_api_key = judgeKey.value;
+              const run = await api(`/projects/${pid}/runs`, { method: "POST", body }); go("#/r/" + run.id);
+            } catch (e) { clear(err).append(errorNote(e)); }
+          })), h("div", { class: "small muted" }, `${plural(project.cases, "кейс", "кейса", "кейсов")} в наборе`)),
+          h("label", { class: "row small" }, judge, h("span", {}, "Перепроверить непройденные ответы LLM-судьёй",
+            h("span", { class: "hint" }, " — засчитывает верные ответы, сформулированные другими словами; строгая оценка не меняется")), judgeKey))
         : h("div", { class: "card empty" }, h("h2", {}, "Сначала подключите RAG"), h("p", {}, "Без подключения прогон запускать не на чем."),
           h("a", { class: "btn primary", href: `#/p/${pid}/targets` }, "Добавить подключение"));
       const table = runs.length ? h("div", { class: "card pad0" }, h("div", { class: "row spread", style: { padding: "12px" } }, h("h3", {}, "История прогонов"), cmp),
@@ -448,6 +458,8 @@ function reportBody(run, results, { readonly }) {
   return h("div", { class: "stack" },
     run.status === "failed" ? h("div", { class: "note err" }, h("strong", {}, "Прогон завершился ошибкой. "), run.error || "") : null,
     run.status === "cancelled" ? h("div", { class: "note warn" }, `Прогон отменён: оценено ${s.total} из ${run.total} кейсов.`) : null,
+    run.status === "done" && run.error ? h("div", { class: "note warn" }, run.error) : null,
+    s.stability && s.stability.flaky_cases.length ? h("div", { class: "note warn" }, `RAG отвечает нестабильно: по ${plural(s.stability.flaky_cases.length, "кейсу", "кейсам", "кейсам")} из ${s.stability.cases} разные попытки дали разный итог. Такие кейсы отмечены в таблице.`) : null,
     s.total < 30 ? h("div", { class: "note small" }, `В наборе ${plural(s.total, "кейс", "кейса", "кейсов")} — это ориентир, а не статистически устойчивая оценка: смотрите на доверительный интервал Pass Rate.`) : null,
     b.kpis, h("div", { class: "grid cols-2" }, b.cats, h("div", { class: "stack" }, b.hops, b.fails)), resultsTable(results),
     readonly ? null : h("p", { class: "hint" }, `Настройки прогона: строгость «${run.settings.strictness}», порог ${pct(run.settings.pass_recall)}, глубина до ${run.settings.max_hops}, зерно ${run.settings.seed}.`));
@@ -496,7 +508,7 @@ async function viewRun(rid) {
       h("button", { class: "btn", type: "button", onclick: () => { clear(slot).append(sharePanel(run)); } }, run.share_token ? "Поделиться ●" : "Поделиться"),
       h("select", { style: { width: "auto" }, "aria-label": "Экспорт", onchange: (e) => { if (e.target.value) location.href = `/v1/runs/${rid}/export?format=${e.target.value}`; e.target.value = ""; } },
         h("option", { value: "" }, "Экспорт…"), h("option", { value: "md" }, "Markdown"), h("option", { value: "csv" }, "CSV"), h("option", { value: "json" }, "JSON")),
-      run.target_id ? actionBtn("Повторить", "", async () => { try { const r = await api(`/projects/${run.project_id}/runs`, { method: "POST", body: { target_id: run.target_id } }); go("#/r/" + r.id); } catch (e) { toast(e.message); } }) : null,
+      run.target_id ? actionBtn("Повторить", "", async () => { try { const r = await api(`/projects/${run.project_id}/runs`, { method: "POST", body: { target_id: run.target_id, repeats: run.repeats } }); go("#/r/" + r.id); } catch (e) { toast(e.message); } }) : null,
       S.user.is_guest ? h("a", { class: "btn primary", href: "#/new" }, "Подключить свой RAG →") : null);
     clear(body).append(slot, reportBody(run, results, {}));
   };

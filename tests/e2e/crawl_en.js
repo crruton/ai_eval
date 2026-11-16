@@ -35,6 +35,9 @@ require('fs').mkdirSync(OUT, { recursive: true });
   const targets = await call(`/projects/${pid}/targets`);
   const run2 = await call(`/projects/${pid}/runs`, { target_id: targets[1].id });
   await page.waitForTimeout(1500);
+  const run3 = await call(`/projects/${pid}/runs`, { target_id: targets[0].id, repeats: 3 }); await page.waitForTimeout(2500);
+  await page.goto(`${B}/app#/r/${run3.id}`); await page.waitForSelector('.kpi:has-text("Stability")'); await scan('report with repeats');
+  await page.click('tbody tr.click >> nth=0'); await page.waitForSelector('.drawer'); await scan('case with attempts'); await page.keyboard.press('Escape');
   await page.goto(B + '/app#/'); await page.waitForSelector('a.card'); await scan('projects');
   for (const tab of ['runs', 'suite', 'targets', 'settings', 'integrate']) { await page.goto(`${B}/app#/p/${pid}/${tab}`); await page.waitForTimeout(700); await scan('project/' + tab); }
   await page.goto(`${B}/app#/p/${pid}/settings`); await page.waitForSelector('textarea'); await page.fill('textarea >> nth=1', 'a; NOPE; b'); await page.waitForSelector('.note.err li'); await scan('settings error');

@@ -67,6 +67,12 @@ let failed = 0;
     await page.locator('tbody input[type=checkbox]').nth(0).check(); await page.locator('tbody input[type=checkbox]').nth(1).check();
     await page.click('text=Сравнить выбранные'); await page.waitForSelector('text=Починилось в B'); await shot('12-compare');
   });
+  await step('repeats show stability', async () => {
+    await page.goto(`${B}/app#/p/${pid}/runs`); await page.waitForSelector('text=История прогонов');
+    await page.selectOption('select[aria-label="Повторы"]', '3'); await page.click('button:has-text("Запустить")');
+    await page.waitForSelector('.kpi:has-text("Стабильность")', { timeout: 30000 }); await shot('22-repeats');
+    await page.click('tbody tr.click >> nth=0'); await page.waitForSelector('.drawer h3:has-text("Попытки")'); await page.keyboard.press('Escape');
+  });
   await step('packs', async () => {
     await page.goto(B + '/app#/packs'); await page.waitForSelector('text=Загрузить собственный пакет'); await shot('13-packs');
     await page.click('a.card:has-text("Legal Tech")'); await page.waitForSelector('svg.graph'); await shot('14-pack-legal');

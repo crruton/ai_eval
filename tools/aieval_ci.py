@@ -47,6 +47,9 @@ def main() -> int:
     p.add_argument("--min-score", type=float, default=70, help="fail below this graph score (default: 70)")
     p.add_argument("--categories", help="comma-separated categories to run (default: all enabled)")
     p.add_argument("--limit", type=int, help="run only the first N cases")
+    p.add_argument("--repeats", type=int, default=1, help="ask every question N times (1-5) to measure stability")
+    p.add_argument("--min-stability", type=float, default=0, help="with --repeats: fail if the share of stable cases is below this (0-1)")
+    p.add_argument("--judge", action="store_true", help="re-check failed answers with the service's LLM judge")
     p.add_argument("--timeout", type=int, default=1800, help="seconds to wait for the run (default: 1800)")
     a = p.parse_args()
     if not a.key:
@@ -58,6 +61,10 @@ def main() -> int:
         body["categories"] = [c.strip() for c in a.categories.split(",") if c.strip()]
     if a.limit:
         body["limit"] = a.limit
+    if a.repeats > 1:
+        body["repeats"] = a.repeats
+    if a.judge:
+        body["judge"] = True
     run = call(base, a.key, f"/projects/{a.project}/runs", body)
     link = f"{base}/app#/r/{run['id']}"
     print(f"AI Eval: run {run['id']} started, {run['total']} cases — {link}", flush=True)
@@ -77,10 +84,18 @@ def main() -> int:
     print(f"Pass rate:   {summary['pass_rate']:.0%}  ({summary['passed']}/{summary['total']}, 95% CI {lo:.0%}-{hi:.0%})")
     if summary.get("errors"):
         print(f"Call errors: {summary['errors']}")
+    stab = summary.get("stability")
+    if stab:
+        print(f"Stability:   {stab['stability']:.0%}  ({len(stab['flaky_cases'])} flaky of {stab['cases']} cases over {stab['repeats']} attempts)")
+    if summary.get("judge"):
+        print(f"With judge:  {summary['judge']['pass_rate']:.0%}  (judge accepted {summary['judge']['rescued']} of {summary['judge']['judged']})")
     for c in summary["categories"]:
         mark = "ok  " if c["pass_rate"] >= 0.6 else "FAIL"
         print(f"  {mark} {c['category']:<16} {c['passed']}/{c['total']}")
     print(f"Report: {link}")
+    if stab and stab["stability"] < a.min_stability:
+        print(f"FAILED: stability {stab['stability']:.0%} is below {a.min_stability:.0%}")
+        return 1
     return 0 if summary["graph_score"] >= a.min_score else 1
 
 
