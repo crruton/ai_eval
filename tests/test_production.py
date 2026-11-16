@@ -183,6 +183,7 @@ def test_janitor_removes_abandoned_guests_and_expired_sessions(client):
     db.x("UPDATE sessions SET expires_at=1")
     swept = janitor.sweep()
     assert swept["guests"] == 1 and swept["sessions"] == 1
+    assert swept["stuck_runs"] == 0
     assert db.one("SELECT COUNT(*) c FROM projects")["c"] == 0
 
 
@@ -212,3 +213,25 @@ def test_run_times_out_instead_of_hanging(client, mock_rag):
            "body": '{"messages": [{"role": "user", "content": "{{question}}"}]}', "answer_path": "choices.0.message.content"}
     run = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "http", config=cfg)["id"]}).json()["id"])
     assert run["status"] == "failed" and "превышено время" in run["error"] and run["summary"]["total"] < 18
+
+
+def test_concurrent_start_migrates_once(tmp_path):
+    """Несколько процессов открывают новую базу одновременно — схема создаётся один раз и без ошибок."""
+    import threading
+    path, errors = tmp_path / "shared.db", []
+
+    def open_db():
+        try:
+            DB(path)
+        except Exception as ex:  # noqa: BLE001
+            errors.append(repr(ex))
+
+    threads = [threading.Thread(target=open_db) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    db = DB(path)
+    assert db.one("PRAGMA user_version")[0] == len(__import__("app.db", fromlist=["MIGRATIONS"]).MIGRATIONS)
+    assert db.one("SELECT COUNT(*) c FROM results")["c"] == 0

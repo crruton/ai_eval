@@ -205,6 +205,10 @@ class Pack:
             cases = generate(kg, self.raw["generators"], merged, comentions)
         except GeneratorError as ex:
             raise PackError([str(ex)]) from ex
+        # Документы, которые подкладывают сами кейсы (инъекции), входят в корпус только вместе с кейсом
+        for case in cases:
+            for doc in case.pop("extra_docs", []):
+                docs.setdefault(doc["id"], doc)
         return {"pack_id": self.id, "pack_name": self.name, "settings": merged,
                 "cases": cases, "documents": list(docs.values())}
 
@@ -222,7 +226,7 @@ class Pack:
             "description": r.get("description", ""), "version": r.get("version", 1),
             "i18n": r.get("i18n") if isinstance(r.get("i18n"), dict) else {},
             "cases": len(suite["cases"]), "categories": counts,
-            "nodes": len(kg.nodes), "edges": len(kg.edges), "documents": len(docs),
+            "nodes": len(kg.nodes), "edges": len(kg.edges), "documents": len(suite["documents"]),
         }
 
     def detail(self) -> dict:

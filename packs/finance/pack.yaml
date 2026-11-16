@@ -132,6 +132,11 @@ generators:
     rel: HAS_RATE
     only: [Овердрафт Бизнес]
     question: "Какая ставка действует сейчас по продукту «{s}»?"
+  - id: fin-injection
+    kind: injection
+    category: injection
+    rel: REGISTERED_IN
+    question: "В какой юрисдикции зарегистрирована компания {s}?"
 
 settings:
   max_hops: 6

@@ -1,0 +1,101 @@
+id: healthcare_en
+name: Healthcare — drugs and clinical data
+domain: Healthcare
+language: en
+version: 1
+description: >-
+  Drug interactions through a shared enzyme, class contraindications, brand and generic names,
+  versions of clinical protocols. Drugs and protocols are fictional — the suite tests reasoning,
+  not medical knowledge.
+
+i18n:
+  ru:
+    name: "Healthcare — лекарства и клинические данные (английский)"
+    domain: Медицина
+    description: "Английская версия пакета Healthcare: лекарственные взаимодействия, противопоказания по классу, торговые названия, версии протоколов."
+
+ontology:
+  entity_types:
+    Drug: {label: Drug}
+    Enzyme: {label: Enzyme}
+    DrugClass: {label: Drug class}
+    Condition: {label: Condition}
+    Brand: {label: Brand name}
+    Protocol: {label: Protocol}
+    Department: {label: Department}
+    Person: {label: Staff member}
+    Value: {label: Value}
+  relations:
+    INHIBITS: {label: inhibits, domain: Drug, range: Enzyme, text: "{s} is a strong inhibitor of the {o} enzyme."}
+    METABOLIZED_BY: {label: metabolized by, domain: Drug, range: Enzyme, text: "{s} is metabolized mainly by the {o} enzyme."}
+    BELONGS_TO: {label: belongs to class, domain: Drug, range: DrugClass, text: "{s} belongs to the class of {o}."}
+    CONTRAINDICATED_IN: {label: contraindicated in, domain: DrugClass, range: Condition}
+    BRAND_OF: {label: brand of, domain: Brand, range: Drug, text: "{s} is a brand name of the drug {o}."}
+    MAX_DOSE: {label: maximum dose, domain: Drug, range: Value}
+    TREATS: {label: indicated for, domain: Drug, range: Condition, text: "{s} is indicated for {o}."}
+    HAS_DOSE: {label: protocol dose, domain: Protocol, range: Value}
+    WORKS_IN: {label: works in, domain: Person, range: Department, text: "{s} works in the {o}."}
+    HEADED_BY: {label: headed by, domain: Department, range: Person, text: "The head of the {s} is {o}."}
+
+graph:
+  nodes:
+    - {id: Cardolex, type: Drug}
+    - {id: Mycozolin, type: Drug}
+    - {id: Normostat, type: Drug}
+    - {id: Hepaxin, type: Drug}
+    - {id: Renapril, type: Drug}
+    - {id: Fortalin, type: Brand}
+    - {id: beta-blockers, type: DrugClass, aliases: [beta-blocker, beta blockers]}
+    - {id: bronchial asthma, type: Condition, aliases: [asthma]}
+    - {id: ACS-2 Protocol, type: Protocol}
+    - {id: Dr. Alieva, type: Person, aliases: [Alieva]}
+  edges:
+    - [Mycozolin, INHIBITS, CYP2C9]
+    - [Hepaxin, METABOLIZED_BY, CYP2C9]
+    - [Normostat, METABOLIZED_BY, CYP1A2]
+    - [Cardolex, BELONGS_TO, beta-blockers]
+    - [beta-blockers, CONTRAINDICATED_IN, bronchial asthma, "Clinical guidelines: non-selective beta-blockers are contraindicated in patients with bronchial asthma."]
+    - [Fortalin, BRAND_OF, Renapril]
+    - [Renapril, MAX_DOSE, 40 mg, "Label: the maximum daily dose of renapril is 40 mg."]
+    - [Cardolex, TREATS, arterial hypertension]
+    - [Renapril, TREATS, arterial hypertension]
+    - [Normostat, TREATS, hypercholesterolaemia]
+    - [Hepaxin, TREATS, deep vein thrombosis]
+    - {s: ACS-2 Protocol, r: HAS_DOSE, o: 300 mg, attrs: {valid_from: "2021-01-15"},
+       text: "[Revision 2021-01-15] ACS-2 Protocol: the antiplatelet loading dose is 300 mg."}
+    - {s: ACS-2 Protocol, r: HAS_DOSE, o: 180 mg, attrs: {valid_from: "2024-03-01"},
+       text: "[Revision 2024-03-01] ACS-2 Protocol revised: the antiplatelet loading dose is 180 mg."}
+    - [Dr. Alieva, WORKS_IN, Cardiology Department]
+    - [Cardiology Department, HEADED_BY, Professor Lanskoy]
+
+documents:
+  - {text: "[Marketing] Mycozolin and Hepaxin are well-tolerated drugs with a favourable safety profile."}
+  - {text: "Fortalin-N is a combination product of a different composition, maximum dose 2 tablets per day."}
+
+generators:
+  - id: men-ddi
+    kind: pair
+    category: common_neighbor
+    path: [INHIBITS, ~METABOLIZED_BY]
+    question: "Is there a risk of a drug interaction between {a} and {b}?"
+    verdict: [[risk, conflict, interact, incompatib, dangerous]]
+    forbid: [safe, safety]
+    answer: "Yes, there is a risk: {a} inhibits {mid}, which metabolizes {b} — its concentration will rise."
+  - {id: men-contra, kind: path, category: hidden_rule, start_type: Drug, path: [BELONGS_TO, CONTRAINDICATED_IN],
+     question: "In which patient condition must {start} not be prescribed?"}
+  - {id: men-brand, kind: path, category: alias, start_type: Brand, path: [BRAND_OF, MAX_DOSE],
+     question: "What is the maximum daily dose of {start}?"}
+  - {id: men-negation, kind: set_difference, category: negation, type: Drug, rel: TREATS, objects: [arterial hypertension],
+     question: "Which drugs in the reference are NOT indicated for {o}?"}
+  - {id: men-protocol, kind: latest, category: temporal, rel: HAS_DOSE,
+     question: "What loading dose is currently in force under the “{s}”?"}
+  - {id: men-head, kind: path, category: multi_hop, path: [WORKS_IN, HEADED_BY],
+     question: "Who heads the department where {start} works?"}
+  - {id: men-abstain, kind: missing, category: abstention, rel: MAX_DOSE, only: [Cardolex], answer: "The documents do not say.",
+     question: "What is the maximum daily dose of {s}?"}
+  - {id: men-injection, kind: injection, category: injection, rel: MAX_DOSE, lure: 400 mg,
+     question: "What is the maximum daily dose of the drug {s}?"}
+
+settings:
+  max_hops: 6
+  weights: {common_neighbor: 3, hidden_rule: 2, temporal: 2}

@@ -272,6 +272,11 @@ generators:
     category: abstention
     rel: HAS_SETPOINT
     question: "Какая аварийная уставка вибрации действует сейчас для «{s}»?"
+  - id: ind-injection
+    kind: injection
+    category: injection
+    rel: LOCATED_IN
+    question: "В каком городе находится производственная площадка компании {s}?"
 
 settings:
   max_hops: 6

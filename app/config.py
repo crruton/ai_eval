@@ -38,6 +38,8 @@ class Settings:
         self.public_url = env("PUBLIC_URL", "").rstrip("/")
         self.env = env("ENV", "development").lower()            # production включает строгие проверки
         self.trust_proxy = _bool("TRUST_PROXY", False)          # брать IP клиента из X-Forwarded-For
+        # Множитель всех ограничений частоты: поднимайте за общим NAT или для нагрузочного теста
+        self.rate_limit_scale = float(env("RATE_LIMIT_SCALE", "1"))
         self.max_body_bytes = int(env("MAX_BODY_BYTES", str(12 * 1024 * 1024)))
         self.metrics_token = env("METRICS_TOKEN", "")
         self.run_timeout = int(env("RUN_TIMEOUT_SECONDS", "3600"))

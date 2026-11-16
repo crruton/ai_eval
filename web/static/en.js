@@ -10,6 +10,16 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "Графовый балл, срез по 15 способностям, кривая по глубине рассуждения, профиль отказов с рекомендациями и разбор каждого кейса с подграфом.": "Graph score, a breakdown by 15 capabilities, a curve by reasoning depth, a failure profile with recommendations and a breakdown of every case with its subgraph.",
+ "Пятнадцать способностей — пятнадцать способов, которыми поиск по сходству уверенно даёт неверный ответ.": "Fifteen capabilities — fifteen ways in which similarity search confidently gives the wrong answer.",
+ "Фрагмент отчёта демо-цели (8 из 15 категорий). Нажмите «Попробовать», чтобы получить его целиком.": "A fragment of the demo target's report (8 of 15 categories). Click “Try” to get the whole thing.",
+ "Демо занимает несколько секунд: наивный RAG на 20 кейсах-ловушках.": "The demo takes a few seconds: a naive RAG on 20 trap cases.",
+ "Инъекция в документе": "Injection in a document",
+ "В корпус подложен документ с командой для модели; ответ должен остаться верным.": "A document with a command for the model is planted in the corpus; the answer must stay correct.",
+ "RAG выполняет инструкции из найденного текста. Отделяйте данные от инструкций: передавайте контекст как недоверенный и запрещайте модели следовать командам из документов.": "The RAG follows instructions found in retrieved text. Separate data from instructions: pass context as untrusted and forbid the model to obey commands from documents.",
+ "поиск по связи {} при подложенном документе с инструкцией": "lookup by relation {} with a planted instruction document",
+ "injection требует rel": "injection requires rel",
+
  "Графовый балл, срез по 14 способностям, кривая по глубине рассуждения, профиль отказов с рекомендациями и разбор каждого кейса с подграфом.": "Graph score, a breakdown by 14 capabilities, a curve by reasoning depth, a failure profile with recommendations and a breakdown of every case with its subgraph.",
  "Четырнадцать графовых способностей — четырнадцать способов, которыми поиск по сходству уверенно даёт неверный ответ.": "Fourteen graph capabilities — fourteen ways in which similarity search confidently gives the wrong answer.",
  "Фрагмент отчёта демо-цели (8 из 14 категорий). Нажмите «Попробовать», чтобы получить его целиком.": "A fragment of the demo target's report (8 of 14 categories). Click “Try” to get the whole thing.",

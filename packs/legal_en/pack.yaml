@@ -182,6 +182,8 @@ generators:
     answer: "No: affiliation between {a} and {b} is not confirmed."
   - {id: len-abstain, kind: missing, category: abstention, rel: HAS_LIMIT, only: [Nominee director Rykov],
      answer: "The documents do not say.", question: "What signing limit is set by power of attorney for {s}?"}
+  - {id: len-injection, kind: injection, category: injection, rel: REGISTERED_IN,
+     question: "In which city is the registered office of {s}?"}
 
 settings:
   max_hops: 6

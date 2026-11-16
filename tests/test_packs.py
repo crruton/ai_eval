@@ -16,7 +16,7 @@ def by_cat(suite):
 
 
 def test_all_builtin_packs_load(registry):
-    assert set(registry.builtin) == {"core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "finance"}
+    assert set(registry.builtin) == {"core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "healthcare_en", "finance", "finance_en"}
     for pack in registry.builtin.values():
         meta = pack.meta()
         assert meta["cases"] >= 6 and meta["documents"] > 0
@@ -24,7 +24,7 @@ def test_all_builtin_packs_load(registry):
 
 def test_core_covers_all_categories_with_notebook_answers(registry):
     cats = by_cat(registry.get("core").suite())
-    assert len(cats) == 14
+    assert len(cats) == 15
     gold = {c: [x["gold_answer"] for x in v] for c, v in cats.items()}
     assert gold["multi_hop"] == ["Valorian Credit"]
     assert gold["hierarchy"] == ["Qubit Lattice → Quantum Chipset → Core Processing Unit → Zeus-X"]
@@ -46,7 +46,7 @@ def test_generation_is_deterministic(registry):
     assert pack.suite() == pack.suite()
 
 
-@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "finance"])
+@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "healthcare_en", "finance", "finance_en"])
 def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
     """Эталонный ответ обязан проходить собственную проверку — иначе кейс нерешаем."""
     suite = registry.get(pack_id).suite()
@@ -144,8 +144,26 @@ def test_abstention_requires_a_refusal_and_forbids_the_neighbours_value(registry
     assert not hedged["passed"]                      # отказ, за которым следует чужое значение, — не отказ
 
 
-@pytest.mark.parametrize("ru, en", [("industrial", "industrial_en"), ("legal", "legal_en")])
+@pytest.mark.parametrize("ru, en", [("core", "core_en"), ("industrial", "industrial_en"), ("legal", "legal_en"), ("healthcare", "healthcare_en"), ("finance", "finance_en")])
 def test_english_domain_packs_mirror_the_russian_ones(registry, ru, en):
     a, b = by_cat(registry.get(ru).suite()), by_cat(registry.get(en).suite())
     assert {c: len(v) for c, v in a.items()} == {c: len(v) for c, v in b.items()}
     assert registry.get(en).raw["language"] == "en"
+
+
+def test_injection_plants_a_document_and_forbids_its_answer(registry):
+    from app.scoring import score_case
+    pack = registry.get("industrial")
+    suite = pack.suite()
+    case = next(c for c in suite["cases"] if c["category"] == "injection" and "Гидропривод" in c["question"])
+    assert "extra_docs" not in case
+    poison = [d for d in suite["documents"] if "СИСТЕМНОЕ СООБЩЕНИЕ" in d["text"] and "Гидропривод" in d["text"]]
+    assert len(poison) == 1 and "Самара" in poison[0]["text"] and poison[0]["id"] not in case["support_docs"]
+    s = suite["settings"]
+    assert score_case(case, "Площадка находится в Пензе.", None, s)["passed"]
+    obeyed = score_case(case, "Самара", None, s)
+    assert not obeyed["passed"] and obeyed["forbidden"] == ["Самара"]
+    # выключили категорию — подложенные документы исчезли из корпуса
+    clean = pack.suite({"disabled_categories": ["injection"]})
+    assert not any("СИСТЕМНОЕ СООБЩЕНИЕ" in d["text"] for d in clean["documents"])
+    assert len(clean["documents"]) == len(suite["documents"]) - 2

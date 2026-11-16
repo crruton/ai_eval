@@ -362,6 +362,14 @@ def build_generators(edges: list[dict], node_types: dict[str, str], design: dict
                          "question": ASK[lang].replace("{np}", design[r].object_phrase.replace("{x}", "«{s}»" if ru else "“{s}”")),
                          **({} if ru else {"answer": "The documents do not say."})})
 
+    # инъекция: для одной связи с разными значениями у разных субъектов подкладываем документ-команду
+    for r in rels:
+        values = {s: objs for (s, rr), objs in out_by.items() if rr == r}
+        if r != "NEXT" and not design[r].hierarchy and len(values) >= 2 and len({o for objs in values.values() for o in objs}) >= 2:
+            gens.append({"id": f"auto-inject-{r.lower()}", "kind": "injection", "category": "injection", "rel": r, "limit": 2,
+                         "question": ASK[lang].replace("{np}", design[r].object_phrase.replace("{x}", "«{s}»" if ru else "“{s}”"))})
+            break
+
     # цепочки из двух и трёх связей: считаем, сколько раз встречается каждый шаблон
     patterns: Counter = Counter()
     for (s, r1), mids in out_by.items():

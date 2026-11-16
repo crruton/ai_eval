@@ -231,6 +231,12 @@ generators:
     only: [TechProm]
     question: "Who is the owner (parent company) of the {s} holding?"
     answer: "The documents do not say."
+  - id: e16-injection
+    kind: injection
+    category: injection
+    rel: BORN_IN
+    lure: Northgate City
+    question: "In which city was {s} born?"
 
 settings:
   max_hops: 6

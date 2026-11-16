@@ -90,10 +90,23 @@ class DB:
         self._local = threading.local()
         self._lock = threading.Lock()  # SQLite пишет по одному: сериализуем записи сами
         with self._lock:
-            self.conn.executescript(SCHEMA)
-            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
-            for number, script in enumerate(MIGRATIONS[version:], version + 1):
-                self.conn.executescript(f"BEGIN;{script};PRAGMA user_version={number};COMMIT;")
+            # Несколько процессов могут стартовать одновременно: схему меняет тот, кто первым взял
+            # исключительную блокировку, остальные дождутся и увидят уже обновлённую версию.
+            self.conn.execute("BEGIN EXCLUSIVE")
+            try:
+                for statement in (s.strip() for s in SCHEMA.split(";")):
+                    if statement:
+                        self.conn.execute(statement)
+                version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+                for number, script in enumerate(MIGRATIONS[version:], version + 1):
+                    for statement in (s.strip() for s in script.split(";")):
+                        if statement:
+                            self.conn.execute(statement)
+                    self.conn.execute(f"PRAGMA user_version={number}")
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
 
     @property
     def conn(self) -> sqlite3.Connection:

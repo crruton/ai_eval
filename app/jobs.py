@@ -45,7 +45,7 @@ class Extractor:
         self._thread = threading.Thread(target=self._loop, name="extractor", daemon=True)
 
     def start(self):
-        self.db.x("UPDATE extractions SET status='queued', done=0 WHERE status='running'")
+        self.db.x("UPDATE extractions SET status='queued', done=0 WHERE status='running' AND created_at < ?", now() - 30)
         self._thread.start()
 
     def stop(self):
@@ -101,8 +101,8 @@ class Extractor:
 class Janitor:
     """Раз в час убирает то, что не должно копиться: истёкшие сессии и токены, брошенные гостевые аккаунты."""
 
-    def __init__(self, db: DB, guest_ttl_days: int):
-        self.db, self.guest_ttl = db, guest_ttl_days * 86400
+    def __init__(self, db: DB, guest_ttl_days: int, run_timeout: int = 3600):
+        self.db, self.guest_ttl, self.run_timeout = db, guest_ttl_days * 86400, run_timeout
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="janitor", daemon=True)
 
@@ -122,6 +122,9 @@ class Janitor:
             "extractions": self.db.x("DELETE FROM extractions WHERE finished_at IS NOT NULL AND finished_at<?", t - 30 * 86400),
         }
         self.db.x("DELETE FROM runs WHERE user_id NOT IN (SELECT id FROM users)")
+        # прогон, зависший дольше допустимого (процесс убит посреди работы), возвращается в очередь
+        out["stuck_runs"] = self.db.x("UPDATE runs SET status='queued', done=0 WHERE status='running' AND COALESCE(started_at, 0) < ?",
+                                      t - self.run_timeout - 120)
         return out
 
     def _loop(self):

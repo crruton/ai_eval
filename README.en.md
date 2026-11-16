@@ -59,7 +59,7 @@ answers as a file, or use the executable / a self-hosted install.
 | **Context Recall** | Share of the needed documents among the contexts your RAG returned |
 | **Path Coverage** | Share of gold graph-path nodes visible in the answer or contexts |
 
-Plus breakdowns by 14 graph capabilities and by reasoning depth, a failure profile with
+Plus breakdowns by 15 capabilities and by reasoning depth, a failure profile with
 recommendations, a per-case view with the reasoning subgraph, run comparison, export
 (JSON / CSV / Markdown) and a public link. The main score is deterministic. Each question can be
 asked up to five times to measure **stability**, and an optional **LLM judge** re-checks failed
@@ -67,8 +67,8 @@ answers for paraphrases without changing the strict score.
 
 ## Domain packs and languages
 
-Built-in packs in English: `core_en`, `industrial_en`, `legal_en`. In Russian: `core`, `industrial`,
-`legal`, `healthcare`, `finance` (names and descriptions are shown in the UI language). A pack is a single
+Every built-in pack exists in English and in Russian: `core_en`, `industrial_en`, `legal_en`,
+`healthcare_en`, `finance_en` mirror `core`, `industrial`, `legal`, `healthcare`, `finance` case for case. A pack is a single
 YAML file — see [packs/template.yaml](packs/template.yaml) — and can be uploaded through the UI.
 
 The interface is available in Russian and English (RU / EN switcher in the header). REST API

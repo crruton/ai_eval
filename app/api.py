@@ -65,9 +65,12 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     if not secret:  # для локального запуска: ключ живёт рядом с базой
         key_file = Path(cfg.data_dir) / "secret.key"
         key_file.parent.mkdir(parents=True, exist_ok=True)
-        if not key_file.exists():
-            key_file.write_text(secrets.token_urlsafe(48))
+        try:   # режим 'x': при одновременном старте нескольких процессов ключ создаст только один
+            with open(key_file, "x") as fh:
+                fh.write(secrets.token_urlsafe(48))
             key_file.chmod(0o600)
+        except FileExistsError:
+            pass
         secret = key_file.read_text().strip()
     box = SecretBox(secret)
     registry = PackRegistry(cfg.packs_dir)
@@ -77,7 +80,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout, judge_factory)
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
-    janitor = Janitor(db, cfg.guest_ttl_days)
+    janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout)
     mailer = Mailer(cfg)
     limiter = RateLimiter()
     metrics: Counter = Counter()
@@ -131,7 +134,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 source = urlparse(request.headers.get("origin") or "").netloc
                 if source and source not in {request.headers.get("host", ""), origin}:
                     resp = reject(403, "Запрос с постороннего сайта отклонён")
-            if resp is None and not limiter.allow("api:" + client_ip(request), 600, 60):
+            if resp is None and not limiter.allow("api:" + client_ip(request), int(600 * cfg.rate_limit_scale), 60):
                 resp = reject(429, "Слишком много запросов. Подождите минуту")
         if resp is None:
             try:
@@ -213,7 +216,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         return email, password
 
     def throttle(request: Request, name: str, limit: int, window: float = 600):
-        if not limiter.allow(f"{name}:{client_ip(request)}", limit, window):
+        if not limiter.allow(f"{name}:{client_ip(request)}", int(limit * cfg.rate_limit_scale), window):
             err(429, "Слишком много попыток. Подождите несколько минут")
 
     @app.get("/healthz")
@@ -853,12 +856,19 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         out["repeats"] = opts.get("repeats", 1)
         out["judge"] = bool(opts.get("judge"))
         if with_suite_info:
-            suite = loads(r["suite"])
-            out.update({"pack_id": suite["pack_id"], "pack_name": suite["pack_name"], "settings": suite["settings"]})
+            # Сведения о пакете лежат в options: статус опрашивают часто, и разбирать ради этого весь набор дорого.
+            info = opts.get("pack")
+            if not info:   # прогоны, созданные до этой оптимизации
+                raw = r["suite"] if "suite" in r.keys() else db.one("SELECT suite FROM runs WHERE id=?", r["id"])["suite"]
+                info = {k: v for k, v in loads(raw).items() if k in ("pack_id", "pack_name", "settings")}
+            out.update({"pack_id": info["pack_id"], "pack_name": info["pack_name"], "settings": info["settings"]})
         return out
 
-    def get_run(user, rid: str):
-        r = db.one("SELECT * FROM runs WHERE id=? AND user_id=?", rid, user["id"])
+    RUN_COLUMNS = ("id, project_id, user_id, target_id, target_name, target_kind, status, error, total, done, summary, "
+                   "share_token, created_at, started_at, finished_at, options")
+
+    def get_run(user, rid: str, with_suite: bool = False):
+        r = db.one(f"SELECT {'*' if with_suite else RUN_COLUMNS} FROM runs WHERE id=? AND user_id=?", rid, user["id"])
         if not r:
             err(404, "Прогон не найден")
         return r
@@ -895,7 +905,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         check_quota(user)
         suite = narrowed_suite(user, project, body)
         repeats = max(1, min(int(body.get("repeats") or 1), 5))
-        options, secret = {"repeats": repeats}, None
+        options, secret = {"repeats": repeats, "pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}, None
         if body.get("judge"):
             # Судья — модель сервиса либо ключ Anthropic, переданный с этим запросом (удаляется по завершении прогона)
             own_key = str(body.get("judge_api_key") or "")
@@ -940,9 +950,9 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         docs = {d["id"]: d["text"] for d in suite["documents"]}
         rid = new_id()
         name = str(body.get("name") or "").strip()[:120] or "Офлайн-выгрузка"
-        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, started_at) "
-             "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], None, name, "upload", "running",
-             len(suite["cases"]), dumps(suite), now(), now())
+        db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, started_at, options) "
+             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], None, name, "upload", "running",
+             len(suite["cases"]), dumps(suite), now(), now(), dumps({"pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}))
         rows = []
         for case in suite["cases"]:
             row = answers.get(case["id"])
@@ -994,7 +1004,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     @app.get("/v1/runs/{rid}/results")
     def read_results(rid: str, user=User):
-        run = get_run(user, rid)
+        run = get_run(user, rid, with_suite=True)
         return result_rows(rid, loads(run["suite"]))
 
     @app.post("/v1/runs/{rid}/cancel")
@@ -1032,7 +1042,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     @app.get("/v1/runs/{rid}/export")
     def export_run(rid: str, format: str = "json", user=User):
-        run = get_run(user, rid)
+        run = get_run(user, rid, with_suite=True)
         rows = result_rows(rid, loads(run["suite"]))
         view = run_view(run, True)
         name = f"ai-eval-{rid}"

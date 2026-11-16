@@ -44,8 +44,11 @@ jobs:
         include:
           - {os: windows-latest, artifact: aieval-windows, file: aieval.exe}
           - {os: ubuntu-latest, artifact: aieval-linux, file: aieval}
-          - {os: macos-latest, artifact: aieval-macos, file: aieval}
+          # раннеры macOS бывают недоступны; их отсутствие не должно ронять сборку под Windows и Linux
+          - {os: macos-latest, artifact: aieval-macos, file: aieval, optional: true}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional || false }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,9 +90,10 @@ jobs:
       - run: |
           mv out/aieval-windows/aieval.exe aieval-windows.exe
           mv out/aieval-linux/aieval aieval-linux
-          mv out/aieval-macos/aieval aieval-macos
+          [ -f out/aieval-macos/aieval ] && mv out/aieval-macos/aieval aieval-macos || echo "macOS build is missing"
       - uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: false
           files: |
             aieval-windows.exe
             aieval-linux

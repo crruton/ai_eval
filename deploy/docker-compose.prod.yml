@@ -11,6 +11,7 @@ services:
       SECURE_COOKIE: "true"
       TRUST_PROXY: "true"          # настоящий IP клиента приходит от Caddy в X-Forwarded-For
       ALLOW_PRIVATE_TARGETS: "false"
+      WEB_CONCURRENCY: "4"         # число процессов; ориентир — по одному на ядро
     expose: ["8080"]
     volumes:
       - aieval-data:/data

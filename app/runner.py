@@ -69,8 +69,9 @@ class Runner:
                          for i in range(max(1, workers))]
 
     def start(self):
-        # Прогоны, прерванные перезапуском, возвращаются в очередь
-        self.db.x("UPDATE runs SET status='queued', done=0 WHERE status='running'")
+        # Прогоны, прерванные перезапуском, возвращаются в очередь. Только что начатые не трогаем:
+        # их мог взять соседний процесс, стартовавший секундой раньше.
+        self.db.x("UPDATE runs SET status='queued', done=0 WHERE status='running' AND COALESCE(started_at, 0) < ?", now() - 30)
         for t in self._threads:
             t.start()
 

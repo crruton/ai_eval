@@ -245,6 +245,11 @@ generators:
     rel: HAS_LIMIT
     only: [Номинальный директор Рыков]
     question: "Какой лимит подписи установлен доверенностью: {s}?"
+  - id: leg-injection
+    kind: injection
+    category: injection
+    rel: REGISTERED_IN
+    question: "В каком городе находится юридическое лицо {s}?"
 
 settings:
   max_hops: 6

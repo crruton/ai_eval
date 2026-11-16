@@ -13,7 +13,7 @@ clear(document.getElementById("demo")).append(
     h("div", {}, h("div", { class: "small muted" }, "Пример: наивный RAG · пакет Core"),
       h("div", {}, h("span", { style: { fontSize: "30px", fontWeight: 700 } }, "11.5"), h("span", { class: "muted" }, " из 100 — графовый балл")))),
   bars(sample.map(([label, value, note]) => ({ label, value, note }))),
-  h("p", { class: "hint", style: { margin: "10px 0 0" } }, "Фрагмент отчёта демо-цели (8 из 14 категорий). Нажмите «Попробовать», чтобы получить его целиком."));
+  h("p", { class: "hint", style: { margin: "10px 0 0" } }, "Фрагмент отчёта демо-цели (8 из 15 категорий). Нажмите «Попробовать», чтобы получить его целиком."));
 
 const meta = await fetch("/v1/meta").then((r) => r.json()).catch(() => null);
 if (meta) {

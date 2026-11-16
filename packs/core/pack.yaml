@@ -242,6 +242,12 @@ generators:
     rel: "~OWNS"
     only: [ТехПром]
     question: "Кто является владельцем (материнской компанией) холдинга {s}?"
+  - id: c16-injection
+    kind: injection
+    category: injection
+    rel: BORN_IN
+    lure: Northgate City
+    question: "В каком городе родился {s}?"
 
 settings:
   max_hops: 6

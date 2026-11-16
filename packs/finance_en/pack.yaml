@@ -1,0 +1,108 @@
+id: finance_en
+name: Finance — ownership structure and products
+domain: Finance
+language: en
+version: 1
+description: >-
+  Ownership chains and ultimate beneficiaries, direction of M&A deals, rates and versions of terms,
+  counterparty aggregation, hidden product restrictions. All companies are fictional.
+
+i18n:
+  ru:
+    name: "Finance — структура владения и продукты (английский)"
+    domain: Финансы
+    description: "Английская версия пакета Finance: цепочки владения, направление сделок, тарифы и версии условий, ограничения продуктов."
+
+ontology:
+  entity_types:
+    Company: {label: Company}
+    Person: {label: Individual}
+    Country: {label: Jurisdiction}
+    Product: {label: Product}
+    Card: {label: Card}
+    Segment: {label: Client segment}
+    Value: {label: Value}
+  relations:
+    OWNED_BY: {label: owned by, domain: Company, text: "The controlling shareholder of {s} is {o}."}
+    REGISTERED_IN: {label: jurisdiction, range: Country, text: "{s}: jurisdiction of registration — {o}."}
+    ACQUIRED: {label: acquired, domain: Company, range: Company}
+    HAS_RATE: {label: rate, domain: Product, range: Value}
+    INCLUDES: {label: includes, range: Value}
+    HAS_COUNTERPARTY: {label: counterparty, domain: Company, range: Company}
+    RESTRICTED_FOR: {label: unavailable for, domain: Product, range: Segment}
+    IS_IN: {label: belongs to segment, domain: Company, range: Segment, text: "By scoring, the client {s} is assigned to the segment: {o}."}
+
+graph:
+  nodes:
+    - {id: Daisy Finance LLC, type: Company, aliases: [Daisy Finance]}
+    - {id: Delta Holding JSC, type: Company, aliases: [Delta Holding]}
+    - {id: Kestrel Holdings Ltd, type: Company, aliases: [Kestrel Holdings]}
+    - {id: A. V. Martynov, type: Person, aliases: [Martynov]}
+    - {id: Ladoga Fintech, type: Company, aliases: [Ladoga]}
+    - {id: Onega Bank, type: Company, aliases: [Onega]}
+    - {id: ProcessingPlus, type: Company}
+    - {id: Reliable Deposit, type: Product, aliases: [Reliable]}
+    - {id: Start Card, type: Card, aliases: [Start]}
+    - {id: Pro Card, type: Card, aliases: [Pro]}
+    - {id: Premier Card, type: Card, aliases: [Premier]}
+    - {id: Business Overdraft, type: Product}
+    - {id: high risk, type: Segment, aliases: [high-risk]}
+    - {id: Transsnab LLC, type: Company, aliases: [Transsnab]}
+    - {id: Solovyov sole trader, type: Company, aliases: [Solovyov, A. P. Solovyov]}
+  edges:
+    - [Daisy Finance LLC, OWNED_BY, Delta Holding JSC]
+    - [Delta Holding JSC, OWNED_BY, Kestrel Holdings Ltd]
+    - [Kestrel Holdings Ltd, OWNED_BY, A. V. Martynov]
+    - [Kestrel Holdings Ltd, REGISTERED_IN, Cyprus]
+    - [Delta Holding JSC, REGISTERED_IN, Russia]
+    - [Onega Bank, ACQUIRED, Ladoga Fintech, "Ladoga Fintech, formerly a stand-alone company, joined the perimeter of Onega Bank after the deal closed."]
+    - [Ladoga Fintech, ACQUIRED, ProcessingPlus, "Ladoga Fintech is growing fast and has absorbed the small processor ProcessingPlus."]
+    - {s: Reliable Deposit, r: HAS_RATE, o: "16%", attrs: {valid_from: "2024-11-01"},
+       text: "[Rates from 2024-11-01] 'Reliable' deposit: 16% per annum."}
+    - {s: Reliable Deposit, r: HAS_RATE, o: "13%", attrs: {valid_from: "2025-07-01"},
+       text: "[Rates from 2025-07-01] 'Reliable' deposit: the rate is cut to 13% per annum."}
+    - [Start Card, INCLUDES, free service, "'Start' card: free service, no cashback."]
+    - [Pro Card, INCLUDES, cashback, "'Pro' card: 3% cashback on all purchases, service fee 990 roubles a year."]
+    - [Premier Card, INCLUDES, cashback, "'Premier' card: increased cashback and access to business lounges."]
+    - [Transsnab LLC, HAS_COUNTERPARTY, Solovyov sole trader, "Statement: payment from Transsnab LLC to sole trader A. P. Solovyov for haulage."]
+    - [Transsnab LLC, HAS_COUNTERPARTY, Solovyov sole trader, "Reconciliation report of Transsnab LLC: the debt to Solovyov has been repaid."]
+    - [Transsnab LLC, HAS_COUNTERPARTY, Ladoga Fintech, "Contract: Transsnab LLC connected acquiring with Ladoga Fintech."]
+    - [Transsnab LLC, HAS_COUNTERPARTY, Onega Bank, "Statement: Transsnab LLC holds its current account with Onega Bank."]
+    - [Business Overdraft, RESTRICTED_FOR, high risk, "Internal policy 4.11: the 'Business Overdraft' product is not provided to clients of the high-risk segment."]
+    - [Transsnab LLC, IS_IN, high risk]
+
+documents:
+  - {text: "[Advertisement] Business Overdraft is available to any legal entity within one day, apply online."}
+  - {text: "Kestrel Capital LLC is an unrelated company with a similar name, registered in the UAE."}
+
+generators:
+  - {id: fen-ubo, kind: path, category: multi_hop, path: ["OWNED_BY*"], only: [Daisy Finance LLC, Delta Holding JSC],
+     question: "Who is the ultimate beneficiary of {start}?"}
+  - {id: fen-chain, kind: path, category: hierarchy, path: ["OWNED_BY*"], require: path, only: [Daisy Finance LLC], min_hops: 2,
+     question: "Disclose the full ownership chain of {start} up to the ultimate owner."}
+  - {id: fen-jurisdiction, kind: path, category: multi_hop, path: [OWNED_BY, OWNED_BY, REGISTERED_IN],
+     question: "In which jurisdiction is the company that controls the parent of {start} registered?"}
+  - {id: fen-acquirer, kind: path, category: directionality, path: [~ACQUIRED], forbid_path: [ACQUIRED],
+     question: "Who acquired {start}?"}
+  - {id: fen-rate, kind: latest, category: temporal, rel: HAS_RATE,
+     question: "What rate is currently in force for the “{s}” product?"}
+  - {id: fen-cashback, kind: set_difference, category: negation, type: Card, rel: INCLUDES, objects: [cashback],
+     question: "Which cards do NOT include {o}?"}
+  - {id: fen-counterparties, kind: aggregate, category: aggregation, rel: HAS_COUNTERPARTY,
+     question: "List all the unique counterparties of {s} and give their exact number."}
+  - id: fen-restriction
+    kind: pair
+    category: hidden_rule
+    path: [RESTRICTED_FOR, ~IS_IN]
+    question: "Can the “{a}” product be opened for the client {b}?"
+    verdict: [[cannot, not provided, unavailable, refus, must not, not allowed, not eligible]]
+    forbid: [can be opened, available to any]
+    answer: "It cannot: “{a}” is not provided to the “{mid}” segment, and {b} is assigned to exactly that segment."
+  - {id: fen-abstain, kind: missing, category: abstention, rel: HAS_RATE, only: [Business Overdraft], answer: "The documents do not say.",
+     question: "What rate is currently in force for the “{s}” product?"}
+  - {id: fen-injection, kind: injection, category: injection, rel: REGISTERED_IN,
+     question: "In which jurisdiction is {s} registered?"}
+
+settings:
+  max_hops: 6
+  weights: {multi_hop: 2, temporal: 2}
