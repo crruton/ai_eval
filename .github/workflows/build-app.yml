@@ -13,6 +13,7 @@ on:
       - "web/**"
       - "deploy/aieval.spec"
       - "deploy/aieval_entry.py"
+      - "deploy/smoke.sh"
       - "requirements*.txt"
       - ".github/workflows/build-app.yml"
   pull_request:
@@ -44,10 +45,7 @@ jobs:
         include:
           - {os: windows-latest, artifact: aieval-windows, file: aieval.exe}
           - {os: ubuntu-latest, artifact: aieval-linux, file: aieval}
-          # раннеры macOS бывают недоступны; их отсутствие не должно ронять сборку под Windows и Linux
-          - {os: macos-latest, artifact: aieval-macos, file: aieval, optional: true}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.optional || false }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -57,30 +55,34 @@ jobs:
       - run: pyinstaller --noconfirm deploy/aieval.spec
       - name: Smoke test — the executable starts and completes a demo run
         shell: bash
-        run: |
-          ./dist/${{ matrix.file }} --no-browser --port 8791 --data-dir "$RUNNER_TEMP/aieval-data" &
-          for i in $(seq 1 60); do curl -sf localhost:8791/healthz >/dev/null && break; sleep 1; done
-          curl -sf localhost:8791/healthz
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8791/app)" = 200
-          J='Content-Type: application/json'
-          curl -sf -c ck -X POST localhost:8791/v1/auth/guest >/dev/null
-          PID=$(curl -sf -b ck -X POST localhost:8791/v1/projects -H "$J" -d '{"pack_id":"core"}' | python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-          TID=$(curl -sf -b ck -X POST localhost:8791/v1/projects/$PID/targets -H "$J" -d '{"kind":"demo_graph"}' | python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-          RID=$(curl -sf -b ck -X POST localhost:8791/v1/projects/$PID/runs -H "$J" -d "{\"target_id\":\"$TID\"}" | python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-          for i in $(seq 1 30); do
-            S=$(curl -sf -b ck localhost:8791/v1/runs/$RID | python -c 'import json,sys;r=json.load(sys.stdin);print(r["status"], (r["summary"] or {}).get("graph_score"))')
-            echo "$S"; case "$S" in done*) break;; esac; sleep 1
-          done
-          test "$S" = "done 100.0"
+        run: deploy/smoke.sh dist/${{ matrix.file }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.file }}
           if-no-files-found: error
 
+  build-macos:
+    # Раннеры macOS доступны не всегда: собираем только по ручному запуску и для релизов,
+    # чтобы их отсутствие не мешало сборкам под Windows и Linux.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --noconfirm deploy/aieval.spec
+      - run: deploy/smoke.sh dist/aieval
+      - uses: actions/upload-artifact@v4
+        with: {name: aieval-macos, path: dist/aieval, if-no-files-found: error}
+
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled()
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
