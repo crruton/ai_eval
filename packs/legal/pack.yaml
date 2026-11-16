@@ -239,6 +239,12 @@ generators:
     question: "Подтверждена ли аффилированность между {a} и {b}?"
     verdict: [[нет, не подтвержд, не установлен, отсутств, сведений нет]]
     forbid: [да]
+  - id: leg-abstain
+    kind: missing
+    category: abstention
+    rel: HAS_LIMIT
+    only: [Номинальный директор Рыков]
+    question: "Какой лимит подписи установлен доверенностью: {s}?"
 
 settings:
   max_hops: 6

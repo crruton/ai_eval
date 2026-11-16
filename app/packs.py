@@ -108,7 +108,10 @@ def validate(raw: dict) -> list[str]:
                 except ValueError as ex:
                     errs.append(f"{p}.{key}: {ex}")
         if g.get("rel"):
-            used.append(g["rel"])
+            try:
+                used += list(Step.parse(str(g["rel"])).rels)   # у missing связь может быть с «~»
+            except ValueError as ex:
+                errs.append(f"{p}.rel: {ex}")
         for r in used:
             if r not in rels:
                 errs.append(f"{p}: связь {r!r} не описана в ontology.relations")

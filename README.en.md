@@ -59,7 +59,7 @@ answers as a file, or use the executable / a self-hosted install.
 | **Context Recall** | Share of the needed documents among the contexts your RAG returned |
 | **Path Coverage** | Share of gold graph-path nodes visible in the answer or contexts |
 
-Plus breakdowns by 13 graph capabilities and by reasoning depth, a failure profile with
+Plus breakdowns by 14 graph capabilities and by reasoning depth, a failure profile with
 recommendations, a per-case view with the reasoning subgraph, run comparison, export
 (JSON / CSV / Markdown) and a public link. The main score is deterministic. Each question can be
 asked up to five times to measure **stability**, and an optional **LLM judge** re-checks failed

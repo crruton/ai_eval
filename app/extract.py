@@ -350,6 +350,18 @@ def build_generators(edges: list[dict], node_types: dict[str, str], design: dict
                              "question": (f"Какие объекты типа {type_} НЕ связаны с «{{o}}» отношением «{d.label}»?" if ru else
                                           f"Which {type_} items are NOT linked to “{{o}}” by “{d.label}”?")})
 
+    # отказ от ответа: у части однотипных сущностей связь есть, у остальных о ней ничего не сказано
+    abstain = 0
+    for r in rels:
+        subjects = {s for (s, rr) in out_by if rr == r}
+        types = {node_types.get(s, "Entity") for s in subjects} - {"Entity", "Value"}
+        lacking = [n for n, t in node_types.items() if t in types and n not in subjects]
+        if abstain < 3 and len(subjects) >= 2 and lacking and r != "NEXT" and not design[r].hierarchy:
+            abstain += 1
+            gens.append({"id": f"auto-abstain-{r.lower()}", "kind": "missing", "category": "abstention", "rel": r, "limit": 2,
+                         "question": ASK[lang].replace("{np}", design[r].object_phrase.replace("{x}", "«{s}»" if ru else "“{s}”")),
+                         **({} if ru else {"answer": "The documents do not say."})})
+
     # цепочки из двух и трёх связей: считаем, сколько раз встречается каждый шаблон
     patterns: Counter = Counter()
     for (s, r1), mids in out_by.items():

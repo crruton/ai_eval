@@ -236,6 +236,12 @@ generators:
     rel: COMMUNICATES_WITH
     forbid_type: Director
     question: "Кто является «бутылочным горлышком» (bottleneck) и замыкает на себе все процессы?"
+  - id: c15-abstain
+    kind: missing
+    category: abstention
+    rel: "~OWNS"
+    only: [ТехПром]
+    question: "Кто является владельцем (материнской компанией) холдинга {s}?"
 
 settings:
   max_hops: 6

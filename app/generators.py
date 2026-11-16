@@ -90,7 +90,21 @@ CATEGORIES: dict[str, dict] = {
         "advice": "Такие вопросы требуют расчёта по графу (центральность), одним "
                   "поиском по тексту их не решить.",
     },
+    "abstention": {
+        "title": "Отказ от ответа",
+        "about": "Нужного факта в документах нет — правильный ответ «не знаю».",
+        "advice": "RAG подставляет похожий факт о соседней сущности вместо отказа. Добавьте порог "
+                  "релевантности и явное правило отвечать «в документах этого нет».",
+    },
 }
+
+# Как звучит честный отказ. Маркеры сравниваются по началу слов.
+ABSTAIN_MARKERS = [
+    "этого нет", "нет ответа", "нет данных", "нет информации", "нет сведений", "не указан", "неизвестн", "не найден",
+    "отсутству", "не содерж", "не упомина", "не сказано", "не знаю",
+    "no information", "not specified", "unknown", "not found", "not mentioned", "does not say", "no data",
+    "not stated", "no answer", "do not know", "don't know", "do not say", "not say", "not known",
+]
 
 NUM_WORDS = {
     0: ["ноль", "zero"], 1: ["один", "одна", "одного", "one"], 2: ["два", "две", "двух", "двое", "two"],
@@ -425,7 +439,48 @@ def gen_centrality(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
     return cases
 
 
+def gen_missing(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
+    """Вопрос о факте, которого в графе нет: у однотипных сущностей связь есть, у этой — нет.
+
+    Правильный ответ — отказ. Значения той же связи у соседей запрещены: именно их
+    система и подставляет, когда «достаёт самое похожее».
+    """
+    raw = str(cfg.get("rel") or "")
+    if not raw:
+        raise GeneratorError("missing требует rel")
+    step = Step.parse(raw)
+    have = {(e.o if step.inverse else e.s): [] for e in kg.edges if e.r in step.rels}
+    for e in kg.edges:
+        if e.r in step.rels:
+            have[e.o if step.inverse else e.s].append(e)
+    if not have:
+        return []
+    types = {kg.nodes[n].type for n in have} - {"Entity", "Value"}
+    only = cfg.get("only")
+    candidates = [n.id for n in kg.nodes.values()
+                  if n.id not in have and n.type in types and (not only or n.id in only)]
+    lures = _ordered({(e.s if step.inverse else e.o) for edges in have.values() for e in edges}, kg)
+    lure_edges = [e for edges in have.values() for e in edges]
+    cases = []
+    for start in candidates[:int(cfg.get("limit", 3))]:
+        forbidden = [n for n in lures if n != start]
+        roles = {start: "start", **{n: "forbidden" for n in forbidden}}
+        cases.append({
+            "id": _cid(cfg["id"], start),
+            "question": _fmt(cfg["question"], s=kg.nodes[start].name, start=kg.nodes[start].name),
+            "hops": 1,
+            "required": [_marker_fact(cfg.get("markers") or ABSTAIN_MARKERS, "отказ от ответа")],
+            "forbidden": [_fact(kg, n) for n in forbidden],
+            "support_docs": [],
+            "gold_answer": cfg.get("answer", "В документах этого нет."),
+            "operation": f"проверка отсутствия связи {raw}",
+            "subgraph": _subgraph(kg, roles, lure_edges),
+        })
+    return cases
+
+
 GENERATORS = {
+    "missing": gen_missing,
     "path": gen_path,
     "pair": gen_pair,
     "set_difference": gen_set_difference,

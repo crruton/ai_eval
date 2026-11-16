@@ -53,7 +53,7 @@ def test_guest_quick_start_and_upgrade(client):
     tid = target(client, pid)["id"]
     rid = client.post(f"/v1/projects/{pid}/runs", json={"target_id": tid}).json()["id"]
     run = wait(client, rid)
-    assert run["status"] == "done" and run["summary"]["total"] == 18
+    assert run["status"] == "done" and run["summary"]["total"] == 19
     assert 0 < run["summary"]["pass_rate"] < 0.7 and run["summary"]["failures"]
     assert client.post("/v1/api-keys", json={"name": "ci"}).status_code == 403
     up = client.post("/v1/auth/upgrade", json={"email": "new@example.com", "password": "password123"})
@@ -76,7 +76,7 @@ def test_suite_preview_hides_gold(client):
     register(client)
     pid = project(client)["id"]
     suite = client.get(f"/v1/projects/{pid}/suite").json()
-    assert len(suite["cases"]) == 18
+    assert len(suite["cases"]) == 19
     assert set(suite["cases"][0]) == {"id", "category", "question", "hops", "operation"}
     corpus = [json.loads(x) for x in client.get(f"/v1/projects/{pid}/corpus").text.splitlines()]
     assert len(corpus) == suite["documents"] and {"id", "text"} == set(corpus[0])
@@ -109,7 +109,8 @@ def test_http_rag_end_to_end(client, mock_rag):
     q = "Какая валюта используется в городе, где родился руководитель Project Chimera?"
     mock_rag["answers"][q] = "В Valoria City используют Valorian Credit."
     run = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": t["id"]}).json()["id"])
-    assert run["status"] == "done" and run["summary"]["passed"] == 1 and run["summary"]["errors"] == 0
+    # «не знаю» — верный ответ на кейс отказа, плюс заданный ответ на цепочку
+    assert run["status"] == "done" and run["summary"]["passed"] == 2 and run["summary"]["errors"] == 0
     rows = {r["question"]: r for r in client.get(f"/v1/runs/{run['id']}/results").json()}
     assert rows[q]["passed"] and rows[q]["contexts"] == ["В Valoria City используют Valorian Credit."]
     multi = next(c for c in run["summary"]["categories"] if c["category"] == "multi_hop")
@@ -187,8 +188,8 @@ def test_offline_upload(client):
     assert r.status_code == 201, r.text
     run = r.json()
     assert run["status"] == "done" and run["target_kind"] == "upload"
-    assert run["upload"] == {"matched": 1, "unknown_case_ids": 1, "bad_lines": 1, "missing": 17}
-    assert run["summary"]["passed"] == 1 and run["summary"]["errors"] == 17
+    assert run["upload"] == {"matched": 1, "unknown_case_ids": 1, "bad_lines": 1, "missing": 18}
+    assert run["summary"]["passed"] == 1 and run["summary"]["errors"] == 18
     assert client.post(f"/v1/projects/{pid}/runs/upload", json={"jsonl": "garbage"}).status_code == 422
 
 
@@ -198,7 +199,7 @@ def test_compare_share_export(client):
     a = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid)["id"]}).json()["id"])
     b = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "demo_graph")["id"]}).json()["id"])
     cmp = client.get(f"/v1/runs/compare?a={a['id']}&b={b['id']}").json()
-    assert cmp["common"] == 18 and cmp["broken"] == [] and len(cmp["fixed"]) == 18 - a["summary"]["passed"]
+    assert cmp["common"] == 19 and cmp["broken"] == [] and len(cmp["fixed"]) == 19 - a["summary"]["passed"]
 
     assert client.get("/v1/public/runs/" + "x" * 24).status_code == 404
     token = client.post(f"/v1/runs/{b['id']}/share", json={"enabled": True}).json()["share_token"]
@@ -213,7 +214,7 @@ def test_compare_share_export(client):
     md = client.get(f"/v1/runs/{a['id']}/export?format=md").text
     assert "Профиль отказов" in md and "Графовый балл" in md
     csv_text = client.get(f"/v1/runs/{a['id']}/export?format=csv").text
-    assert len(csv_text.strip().splitlines()) >= 19
+    assert len(csv_text.strip().splitlines()) >= 20
     assert client.get(f"/v1/runs/{a['id']}/export?format=json").json()["run"]["id"] == a["id"]
 
 
@@ -294,7 +295,7 @@ def test_quotas(client, monkeypatch):
 def test_meta_and_health(client):
     assert client.get("/healthz").json()["pack_errors"] == {}
     meta = client.get("/v1/meta").json()
-    assert len(meta["categories"]) == 13 and {p["id"] for p in meta["presets"]} == {"simple", "openai", "custom"}
+    assert len(meta["categories"]) == 14 and {p["id"] for p in meta["presets"]} == {"simple", "openai", "custom"}
 
 
 def test_corpus_is_pushed_to_the_rag(client, mock_rag):

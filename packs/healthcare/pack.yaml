@@ -110,6 +110,12 @@ generators:
     category: multi_hop
     path: [WORKS_IN, HEADED_BY]
     question: "Кто заведует подразделением, в котором работает {start}?"
+  - id: med-abstain
+    kind: missing
+    category: abstention
+    rel: MAX_DOSE
+    only: [Кардолекс]
+    question: "Какая максимальная суточная доза у препарата {s}?"
 
 settings:
   max_hops: 6

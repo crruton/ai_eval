@@ -126,6 +126,12 @@ generators:
     verdict: [[нельзя, не предоставля, недоступ, отказ, не может, запрещ]]
     forbid: [можно, доступен любому]
     answer: "Нельзя: «{a}» не предоставляется сегменту «{mid}», а {b} отнесён именно к нему."
+  - id: fin-abstain
+    kind: missing
+    category: abstention
+    rel: HAS_RATE
+    only: [Овердрафт Бизнес]
+    question: "Какая ставка действует сейчас по продукту «{s}»?"
 
 settings:
   max_hops: 6

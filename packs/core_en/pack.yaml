@@ -224,6 +224,13 @@ generators:
     rel: COMMUNICATES_WITH
     forbid_type: Director
     question: "Who is the bottleneck that every process goes through?"
+  - id: e15-abstain
+    kind: missing
+    category: abstention
+    rel: "~OWNS"
+    only: [TechProm]
+    question: "Who is the owner (parent company) of the {s} holding?"
+    answer: "The documents do not say."
 
 settings:
   max_hops: 6

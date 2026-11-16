@@ -22,9 +22,9 @@ def test_all_builtin_packs_load(registry):
         assert meta["cases"] >= 6 and meta["documents"] > 0
 
 
-def test_core_covers_all_13_categories_with_notebook_answers(registry):
+def test_core_covers_all_categories_with_notebook_answers(registry):
     cats = by_cat(registry.get("core").suite())
-    assert len(cats) == 13
+    assert len(cats) == 14
     gold = {c: [x["gold_answer"] for x in v] for c, v in cats.items()}
     assert gold["multi_hop"] == ["Valorian Credit"]
     assert gold["hierarchy"] == ["Qubit Lattice → Quantum Chipset → Core Processing Unit → Zeus-X"]
@@ -35,6 +35,8 @@ def test_core_covers_all_13_categories_with_notebook_answers(registry):
     assert gold["centrality"][0].startswith("Анна")
     owner = next(c for c in cats["directionality"] if "НейроВижн" in c["question"])
     assert owner["gold_answer"] == "ТехПром" and [f["label"] for f in owner["forbidden"]] == ["ДатаПлюс"]
+    refuse = cats["abstention"][0]
+    assert refuse["support_docs"] == [] and [f["label"] for f in refuse["forbidden"]] == ["НейроВижн"]
     homonym = cats["disambiguation"][0]
     assert {f["label"] for f in homonym["forbidden"]} == {"микропластик", "высокий спрос"}
 
@@ -127,3 +129,16 @@ def test_english_core_mirrors_russian_core(registry):
     assert en["multi_hop"][0]["gold_answer"] == "Valorian Credit"
     assert en["negation"][0]["gold_answer"] == "Basic plan"
     assert en["temporal"][0]["gold_answer"].startswith("9 million")
+
+
+def test_abstention_requires_a_refusal_and_forbids_the_neighbours_value(registry):
+    from app.scoring import score_case
+    suite = registry.get("industrial").suite()
+    case = next(c for c in suite["cases"] if c["category"] == "abstention" and "Н-21" in c["question"])
+    s = suite["settings"]
+    assert score_case(case, "В документах уставка для этого насоса не указана.", None, s)["passed"]
+    assert score_case(case, "There is no information about it.", None, s)["passed"]
+    lured = score_case(case, "Уставка вибрации — 4,5 мм/с.", None, s)
+    assert not lured["passed"] and lured["forbidden"] == ["4,5 мм/с"]
+    hedged = score_case(case, "Точно не указано, но, вероятно, 4,5 мм/с.", None, s)
+    assert not hedged["passed"]                      # отказ, за которым следует чужое значение, — не отказ

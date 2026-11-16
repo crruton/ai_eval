@@ -267,6 +267,11 @@ generators:
     question: "Есть ли действующий договор поставки между «{a}» и «{b}»?"
     verdict: [[нет, не подтвержд, не заключ, отсутств, не установлен, сведений нет]]
     forbid: [да]
+  - id: ind-abstain
+    kind: missing
+    category: abstention
+    rel: HAS_SETPOINT
+    question: "Какая аварийная уставка вибрации действует сейчас для «{s}»?"
 
 settings:
   max_hops: 6
