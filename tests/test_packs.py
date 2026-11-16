@@ -16,7 +16,7 @@ def by_cat(suite):
 
 
 def test_all_builtin_packs_load(registry):
-    assert set(registry.builtin) == {"core", "core_en", "industrial", "legal", "healthcare", "finance"}
+    assert set(registry.builtin) == {"core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "finance"}
     for pack in registry.builtin.values():
         meta = pack.meta()
         assert meta["cases"] >= 6 and meta["documents"] > 0
@@ -46,7 +46,7 @@ def test_generation_is_deterministic(registry):
     assert pack.suite() == pack.suite()
 
 
-@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "legal", "healthcare", "finance"])
+@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "industrial_en", "legal", "legal_en", "healthcare", "finance"])
 def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
     """Эталонный ответ обязан проходить собственную проверку — иначе кейс нерешаем."""
     suite = registry.get(pack_id).suite()
@@ -59,7 +59,7 @@ def test_reference_graph_pipeline_passes_every_case(registry, pack_id):
         assert score["context_recall"] in (None, 1.0)
 
 
-@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "legal"])
+@pytest.mark.parametrize("pack_id", ["core", "core_en", "industrial", "industrial_en", "legal", "legal_en"])
 def test_naive_rag_is_clearly_worse_than_graph(registry, pack_id):
     suite = registry.get(pack_id).suite()
     demo = NaiveDemo(suite["documents"], top_k=2)
@@ -142,3 +142,10 @@ def test_abstention_requires_a_refusal_and_forbids_the_neighbours_value(registry
     assert not lured["passed"] and lured["forbidden"] == ["4,5 мм/с"]
     hedged = score_case(case, "Точно не указано, но, вероятно, 4,5 мм/с.", None, s)
     assert not hedged["passed"]                      # отказ, за которым следует чужое значение, — не отказ
+
+
+@pytest.mark.parametrize("ru, en", [("industrial", "industrial_en"), ("legal", "legal_en")])
+def test_english_domain_packs_mirror_the_russian_ones(registry, ru, en):
+    a, b = by_cat(registry.get(ru).suite()), by_cat(registry.get(en).suite())
+    assert {c: len(v) for c, v in a.items()} == {c: len(v) for c, v in b.items()}
+    assert registry.get(en).raw["language"] == "en"

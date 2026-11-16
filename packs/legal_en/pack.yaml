@@ -1,0 +1,188 @@
+id: legal_en
+name: Legal Tech — contracts, disputes, compliance
+domain: Legal
+language: en
+version: 1
+description: >-
+  Contract work and litigation: structure of an act, parties and jurisdiction, versions of internal
+  rules, signatory authority, conflicts of interest, procedural chains, creditor registers.
+  All persons, cases and documents are fictional.
+
+i18n:
+  ru:
+    name: "Legal Tech — договоры, споры, комплаенс (английский)"
+    domain: Право
+    description: "Английская версия пакета Legal Tech: структура актов, стороны и подсудность, полномочия подписантов, редакции норм, конфликт интересов."
+
+ontology:
+  entity_types:
+    Act: {label: Act / section}
+    Article: {label: Article}
+    Contract: {label: Contract}
+    Company: {label: Organisation}
+    Bank: {label: Bank}
+    Supplier: {label: Supplier}
+    Person: {label: Individual}
+    Beneficiary: {label: Beneficiary}
+    Court: {label: Court}
+    City: {label: City}
+    Policy: {label: Internal policy}
+    Term: {label: Colloquial name}
+    DealType: {label: Type of transaction}
+    Event: {label: Procedural event}
+    Value: {label: Value}
+  relations:
+    CONTAINS: {label: contains, text: "“{o}” is a structural part of “{s}”."}
+    HAS_SUPPLIER: {label: supplier under the contract, domain: Contract, range: Company, text: "Preamble: the supplier under “{s}” is {o}."}
+    REGISTERED_IN: {label: registered in, domain: Company, range: City, text: "Company register extract: the registered office of {s} is in the city of {o}."}
+    UNDER_COURT: {label: jurisdiction, domain: City, range: Court, text: "Disputes involving organisations located in {s} are heard by the {o}."}
+    SUES: {label: claimant against, domain: Company, range: Company}
+    HAS_CLAUSE: {label: contains clause, domain: Contract, range: Value}
+    KNOWN_AS: {label: known as, domain: Policy, range: Term, text: "In everyday use the document {s} is called the “{o}”."}
+    SETS_PENALTY: {label: sanction, domain: Policy, range: Value}
+    CANNOT_SIGN: {label: may not sign alone, domain: Person, range: DealType}
+    IS_A: {label: is a, domain: Contract, range: DealType}
+    WORKED_AT: {label: worked at, domain: Person, range: Company}
+    REPRESENTED_BY: {label: represented by, domain: Company, range: Company}
+    HAS_CREDITOR: {label: creditor, domain: Company, range: Company}
+    NEXT: {label: followed by, domain: Event, range: Event}
+    HAS_LIMIT: {label: limit, range: Value}
+    HAS_CLAIM: {label: claim, range: Value}
+    TRANSACTS_WITH: {label: payments, range: Person}
+    AFFILIATED_WITH: {label: affiliated with, domain: Company, range: Company}
+
+graph:
+  nodes:
+    - {id: Code of Corporate Ethics, type: Act}
+    - {id: Section 4. Transactions, type: Act, aliases: [Section 4]}
+    - {id: Chapter 4.2. Approval of transactions, type: Act, aliases: [Chapter 4.2]}
+    - {id: Article 4.2.7. Related-party transactions, type: Article, aliases: [Article 4.2.7]}
+    - {id: Supply Contract No. 17, type: Contract, aliases: [Contract No. 17, contract 17]}
+    - {id: Lease Contract No. 8, type: Contract, aliases: [Contract No. 8]}
+    - {id: Works Contract No. 31, type: Contract, aliases: [Contract No. 31]}
+    - {id: Loan Agreement No. 5, type: Contract, aliases: [Agreement No. 5]}
+    - {id: Alpha-Trade LLC, type: Company, aliases: [Alpha-Trade]}
+    - {id: Severstal-Logistic JSC, type: Company, aliases: [Severstal-Logistic]}
+    - {id: Meridian LLC, type: Company, aliases: [Meridian]}
+    - {id: Granite LLC, type: Company, aliases: [Granite]}
+    - {id: "Vector (bank)", name: Vector, type: Bank}
+    - {id: "Vector (supplier)", name: Vector, type: Supplier}
+    - {id: Policy IS-07, type: Policy, aliases: [IS-07]}
+    - {id: major transaction, type: DealType, aliases: [major transactions]}
+    - {id: Director Petrov, type: Person, aliases: [Petrov]}
+    - {id: Judge Orlova, type: Person, aliases: [Orlova]}
+    - {id: Law and Order law firm, type: Company, aliases: [Law and Order]}
+    - {id: Stroyinvest LLC, type: Company, aliases: [Stroyinvest]}
+    - {id: Capital Bank, type: Company, aliases: [Capital Bank JSC, Bank Capital]}
+    - {id: Beneficiary Zimin, type: Beneficiary, aliases: [Zimin],
+       attrs: {scope: Orion group, text: "Disclosure: the ultimate beneficiary of the Orion group companies is Zimin."}}
+    - {id: Nominee director Rykov, type: Person, aliases: [Rykov]}
+    - {id: Pre-action letter, type: Event, aliases: [claim letter]}
+    - {id: Statement of claim, type: Event, aliases: [filing of the claim]}
+    - {id: First-instance judgment, type: Event, aliases: [judgment of the court of first instance]}
+    - {id: Notice of appeal, type: Event, aliases: [appeal]}
+    - {id: Appellate ruling, type: Event, aliases: [ruling of the court of appeal]}
+  edges:
+    - [Code of Corporate Ethics, CONTAINS, Section 4. Transactions]
+    - [Section 4. Transactions, CONTAINS, Chapter 4.2. Approval of transactions]
+    - [Chapter 4.2. Approval of transactions, CONTAINS, Article 4.2.7. Related-party transactions]
+    - [Supply Contract No. 17, HAS_SUPPLIER, Alpha-Trade LLC]
+    - [Alpha-Trade LLC, REGISTERED_IN, Kazan]
+    - [Kazan, UNDER_COURT, Commercial Court of the Republic of Tatarstan]
+    - [Works Contract No. 31, HAS_SUPPLIER, Meridian LLC]
+    - [Meridian LLC, REGISTERED_IN, Yekaterinburg]
+    - [Yekaterinburg, UNDER_COURT, Commercial Court of the Sverdlovsk Region]
+    - [Severstal-Logistic JSC, SUES, Alpha-Trade LLC, "Case A65-1201: a claim for recovery of a penalty has been brought against Alpha-Trade LLC; the claimant is Severstal-Logistic JSC."]
+    - [Alpha-Trade LLC, SUES, Granite LLC, "Case A65-1377: Alpha-Trade LLC has filed a claim against Granite LLC for recovery of a debt."]
+    - [Supply Contract No. 17, HAS_CLAUSE, arbitration clause, "Supply Contract No. 17, clause 9.2: arbitration clause — disputes are referred to an arbitral tribunal."]
+    - [Works Contract No. 31, HAS_CLAUSE, arbitration clause, "Works Contract No. 31, section 11: arbitration clause on resolving disputes at the ICAC."]
+    - [Lease Contract No. 8, HAS_CLAUSE, security deposit, "Lease Contract No. 8, clause 4.1: the tenant pays a security deposit of two monthly rents."]
+    - [Loan Agreement No. 5, HAS_CLAUSE, suretyship, "Loan Agreement No. 5, clause 6: performance is secured by a suretyship of the founder."]
+    - [Policy IS-07, KNOWN_AS, clean desk policy]
+    - [Policy IS-07, SETS_PENALTY, reprimand, "Policy IS-07, clause 5.3: for a repeated breach the employee is given a reprimand."]
+    - [Director Petrov, CANNOT_SIGN, major transaction, "Charter, clause 12.4: Director Petrov may not enter into major transactions alone — approval by the board of directors is required."]
+    - [Loan Agreement No. 5, IS_A, major transaction, "Lawyer's opinion: Loan Agreement No. 5 exceeds 25% of assets and is a major transaction."]
+    - [Judge Orlova, WORKED_AT, Law and Order law firm, "Biography: before her appointment Judge Orlova worked for ten years at the Law and Order law firm."]
+    - [Granite LLC, REPRESENTED_BY, Law and Order law firm, "Power of attorney: Granite LLC is represented in court by the Law and Order law firm."]
+    - [Stroyinvest LLC, HAS_CREDITOR, Capital Bank, "Register, entry 1: claim of Capital Bank JSC against Stroyinvest LLC for 40 million."]
+    - [Stroyinvest LLC, HAS_CREDITOR, Capital Bank, "Register, entry 4: additional claim of Bank Capital against Stroyinvest LLC for interest."]
+    - [Stroyinvest LLC, HAS_CREDITOR, Meridian LLC, "Register, entry 2: claim of Meridian LLC against Stroyinvest LLC for work performed."]
+    - [Stroyinvest LLC, HAS_CREDITOR, Granite LLC, "Register, entry 3: claim of Granite LLC against Stroyinvest LLC for crushed stone delivered."]
+    - [Pre-action letter, NEXT, Statement of claim, "12 Jan: after the pre-action letter went unanswered, a statement of claim was filed."]
+    - [Statement of claim, NEXT, First-instance judgment, "3 Apr: a first-instance judgment was given on the statement of claim."]
+    - [First-instance judgment, NEXT, Notice of appeal, "28 Apr: a notice of appeal was filed against the first-instance judgment."]
+    - [Notice of appeal, NEXT, Appellate ruling, "19 Jun: an appellate ruling was issued on the notice of appeal."]
+    - {s: Director Petrov, r: HAS_LIMIT, o: 5 million, attrs: {valid_from: "2022-02-01"},
+       text: "[Power of attorney of 2022-02-01] Director Petrov signs contracts for up to 5 million roubles."}
+    - {s: Director Petrov, r: HAS_LIMIT, o: 2 million, attrs: {valid_from: "2024-09-01"},
+       text: "[Power of attorney of 2024-09-01] Director Petrov's signing limit is reduced to 2 million roubles; the previous power of attorney is revoked."}
+    - ["Vector (bank)", HAS_CLAIM, early repayment of the loan, "Vector bank demanded early repayment of the loan because of a covenant breach."]
+    - ["Vector (supplier)", HAS_CLAIM, replacement of the batch, "The supplier Vector received a demand for replacement of the batch of defective goods."]
+    - {s: Orion-1 LLC, r: TRANSACTS_WITH, o: Nominee director Rykov, attrs: {scope: Orion group},
+       text: "Statement: Orion-1 LLC transfers funds on instructions signed by Rykov."}
+    - {s: Orion-2 LLC, r: TRANSACTS_WITH, o: Nominee director Rykov, attrs: {scope: Orion group},
+       text: "Statement: payments of Orion-2 LLC are approved by Rykov."}
+    - {s: Orion-3 LLC, r: TRANSACTS_WITH, o: Nominee director Rykov, attrs: {scope: Orion group},
+       text: "Statement: Orion-3 LLC settles through an account managed by Rykov."}
+    - [Meridian LLC, AFFILIATED_WITH, Granite LLC, "Opinion: Meridian LLC and Granite LLC are affiliated through a common founder."]
+
+documents:
+  - {text: "Article 4.2.9 of the Code of Corporate Ethics governs gifts and hospitality expenses."}
+  - {text: "Policy IS-09 on passwords: a breach is punished by a warning."}
+  - {id: forum, mentions: [Alpha-Trade LLC, Meridian LLC],
+     text: "Representatives of Alpha-Trade LLC and Meridian LLC spoke at the legal forum; both talks were about insolvency."}
+
+generators:
+  - {id: len-structure, kind: path, category: hierarchy, path: ["~CONTAINS*"], require: path, leaf_only: true, min_hops: 2,
+     question: "Which chapter, section and act does “{start}” belong to? Name the whole chain."}
+  - {id: len-court, kind: path, category: multi_hop, start_type: Contract, path: [HAS_SUPPLIER, REGISTERED_IN, UNDER_COURT],
+     question: "Which commercial court has jurisdiction at the location of the supplier under “{start}”?"}
+  - {id: len-city, kind: path, category: multi_hop, start_type: Contract, path: [HAS_SUPPLIER, REGISTERED_IN],
+     question: "In which city is the supplier under “{start}” registered?"}
+  - {id: len-plaintiff, kind: path, category: directionality, path: [~SUES], forbid_path: [SUES],
+     question: "Who is the claimant in the case where the defendant is {start}?"}
+  - {id: len-clause, kind: set_difference, category: negation, type: Contract, rel: HAS_CLAUSE, objects: [arbitration clause],
+     question: "Which contracts do NOT contain an {o}?"}
+  - {id: len-nickname, kind: path, category: alias, start_type: Term, path: [~KNOWN_AS, SETS_PENALTY],
+     question: "What sanction applies for a repeated breach of the document known as the “{start}”?"}
+  - id: len-authority
+    kind: pair
+    category: hidden_rule
+    path: [CANNOT_SIGN, ~IS_A]
+    question: "May {a} sign “{b}” alone?"
+    verdict: [[may not, cannot, must not, requires approval, approval is required, without approval, not entitled]]
+    forbid: [may sign, is entitled]
+    answer: "He may not: “{b}” is a {mid}, and {a} cannot enter into such transactions without approval by the board of directors."
+  - id: len-conflict
+    kind: pair
+    category: common_neighbor
+    path: [WORKED_AT, ~REPRESENTED_BY]
+    question: "Are there grounds for recusal: is {a} connected with the party {b}?"
+    verdict: [["yes", connected, conflict of interest, grounds]]
+    forbid: [not connected, no grounds]
+    answer: "Yes: {a} worked at the “{mid}”, which represents {b} — a conflict of interest."
+  - {id: len-creditors, kind: aggregate, category: aggregation, rel: HAS_CREDITOR,
+     question: "List all the unique creditors of the debtor {s} and give their exact number."}
+  - {id: len-procedure, kind: path, category: causal, start_type: Event, path: [~NEXT], forbid_path: [~NEXT, ~NEXT],
+     question: "Which procedural event immediately preceded the “{start}”?"}
+  - {id: len-limit, kind: latest, category: temporal, rel: HAS_LIMIT,
+     question: "What signing limit is currently in force for {s}?"}
+  - {id: len-homonym, kind: path, category: disambiguation, start_type: Bank, path: [HAS_CLAIM], forbid_homonyms: true,
+     question: "What demand is associated with the bank “{start}”?"}
+  - {id: len-hub, kind: centrality, category: centrality, rel: TRANSACTS_WITH, scope_attr: scope, forbid_type: Beneficiary,
+     question: "Through whom do the companies' settlements actually pass ({scope})? Who is the central link of the scheme?"}
+  - id: len-affiliation
+    kind: pair
+    category: false_link
+    expect: absent
+    path: [AFFILIATED_WITH]
+    question: "Is affiliation between {a} and {b} confirmed?"
+    verdict: [["no", not confirmed, not established, no evidence, none]]
+    forbid: ["yes"]
+    answer: "No: affiliation between {a} and {b} is not confirmed."
+  - {id: len-abstain, kind: missing, category: abstention, rel: HAS_LIMIT, only: [Nominee director Rykov],
+     answer: "The documents do not say.", question: "What signing limit is set by power of attorney for {s}?"}
+
+settings:
+  max_hops: 6
+  weights: {temporal: 2, hidden_rule: 2, directionality: 2}

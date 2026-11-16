@@ -1,0 +1,210 @@
+id: industrial_en
+name: Industrial — manufacturing and maintenance
+domain: Industry
+language: en
+version: 1
+description: >-
+  Oil refining and compressor stations: equipment structure, control-system tags, process flows,
+  material compatibility, incident timelines, setpoints and repair contractors.
+  All objects are fictional.
+
+i18n:
+  ru:
+    name: "Industrial — производство и ТОиР (английский)"
+    domain: Промышленность
+    description: "Английская версия пакета Industrial: состав оборудования, теги АСУ ТП, совместимость материалов, хронология инцидентов, уставки."
+
+ontology:
+  entity_types:
+    Unit: {label: Unit / shop}
+    Equipment: {label: Equipment}
+    Pump: {label: Pump}
+    Compressor: {label: Compressor}
+    Column: {label: Column}
+    Part: {label: Part}
+    Tag: {label: Control-system tag}
+    Team: {label: Crew}
+    Person: {label: Employee}
+    Chief: {label: Manager}
+    Vendor: {label: Vendor / contractor}
+    Material: {label: Material}
+    Medium: {label: Process medium}
+    Feeder: {label: Feeder}
+    Event: {label: Event}
+    Value: {label: Value}
+  relations:
+    CONTAINS: {label: contains, text: "“{s}” includes “{o}” as a component."}
+    MAINTAINED_BY: {label: maintained by, range: Team, text: "Maintenance of “{s}” is assigned to the “{o}” crew."}
+    LED_BY: {label: led by, domain: Team, range: Person, text: "The “{s}” crew is led by {o}."}
+    HAS_PERMIT: {label: clearance, domain: Person, range: Value, text: "{o} is the electrical safety clearance held by {s}."}
+    SUPPLIED_BY: {label: supplied by, range: Vendor, text: "The manufacturer and supplier of “{s}” is {o}."}
+    LOCATED_IN: {label: located in, domain: Vendor, range: Value, text: "The production site of {s} is in the city of {o}."}
+    TAG_OF: {label: tag of, domain: Tag, text: "Instrument register: position {s} is installed on “{o}”."}
+    HAS_READING: {label: reading, domain: Tag, range: Value}
+    FEEDS: {label: feeds, text: "According to the process diagram, product from “{s}” goes to “{o}”."}
+    MADE_OF: {label: made of, range: Material, text: "Datasheet of “{s}”: the sealing elements are made of {o}."}
+    DEGRADES: {label: degrades, domain: Medium, range: Material}
+    POWERED_BY: {label: powered by, range: Feeder, text: "Power supply diagram: “{s}” is fed from “{o}”."}
+    HAS_FEATURE: {label: design, domain: Pump, range: Value}
+    REPAIRED_BY: {label: repaired by, range: Vendor}
+    NEXT: {label: led to, domain: Event, range: Event}
+    HAS_SETPOINT: {label: setpoint, range: Value}
+    HAS_FAULT: {label: fault, range: Value}
+    REPORTS_TO: {label: reports to, domain: Person, range: Person}
+    HAS_CONTRACT: {label: contract with, range: Vendor}
+
+graph:
+  nodes:
+    - {id: CDU-6 Unit, type: Unit, aliases: [CDU-6]}
+    - {id: Atmospheric Distillation Block, type: Unit}
+    - {id: Pump P-12, type: Pump, aliases: [P-12]}
+    - {id: Pump P-14, type: Pump, aliases: [P-14]}
+    - {id: Pump P-21, type: Pump, aliases: [P-21]}
+    - {id: Mechanical Seal MS-45, type: Part, aliases: [MS-45]}
+    - {id: Compressor Shop 2, type: Unit, aliases: [CS-2]}
+    - {id: GCU-16, type: Compressor, aliases: [gas compressor unit GCU-16]}
+    - {id: Turbine NK-16ST, type: Equipment, aliases: [NK-16ST]}
+    - {id: Journal Bearing JB-7, type: Part, aliases: [JB-7]}
+    - {id: "K-1 (column)", name: K-1, type: Column}
+    - {id: "K-1 (compressor)", name: K-1, type: Compressor}
+    - {id: Heat Exchanger E-3, type: Equipment, aliases: [E-3]}
+    - {id: Furnace F-1, type: Equipment, aliases: [F-1]}
+    - {id: EPDM, type: Material, aliases: [ethylene propylene rubber]}
+    - {id: Kerosene fraction, type: Medium, aliases: [kerosene]}
+    - {id: Feeder FD-3, type: Feeder, aliases: [FD-3]}
+    - {id: UralTurboService, type: Vendor, aliases: [UralTurboService LLC, UTS]}
+    - {id: Vostok Refinery, type: Unit}
+    - {id: TurboMash, type: Vendor}
+    - {id: Hydrodrive, type: Vendor}
+    - {id: Chief Engineer Sokolov, type: Chief, aliases: [Sokolov],
+       attrs: {scope: shift A, text: "Order: Chief Engineer Sokolov is responsible for all start-up and shutdown decisions on shift A."}}
+    - {id: Dispatcher Gromova, type: Person, aliases: [Gromova]}
+    - {id: Operator Ilyin, type: Person, aliases: [Ilyin]}
+    - {id: Machinist Yusupov, type: Person, aliases: [Yusupov]}
+    - {id: Fitter Demin, type: Person, aliases: [Demin]}
+    - {id: Clogging of filter FL-2, type: Event, aliases: [filter clogging, filter FL-2]}
+    - {id: Suction pressure drop, type: Event, aliases: [suction pressure, pressure drop]}
+    - {id: Pump cavitation, type: Event, aliases: [cavitation]}
+    - {id: Mechanical seal failure, type: Event, aliases: [seal failure]}
+    - {id: Product leak, type: Event, aliases: [leak]}
+  edges:
+    - [CDU-6 Unit, CONTAINS, Atmospheric Distillation Block]
+    - [Atmospheric Distillation Block, CONTAINS, Pump P-12]
+    - [Pump P-12, CONTAINS, Mechanical Seal MS-45]
+    - [Compressor Shop 2, CONTAINS, GCU-16]
+    - [GCU-16, CONTAINS, Turbine NK-16ST]
+    - [Turbine NK-16ST, CONTAINS, Journal Bearing JB-7]
+    - [Pump P-12, MAINTAINED_BY, Repair Crew RC-3]
+    - [GCU-16, MAINTAINED_BY, Gas Compressor Section GCS-1]
+    - [Repair Crew RC-3, LED_BY, Foreman Korneev]
+    - [Gas Compressor Section GCS-1, LED_BY, Foreman Fattakhov]
+    - [Foreman Korneev, HAS_PERMIT, Group IV]
+    - [Foreman Fattakhov, HAS_PERMIT, Group V]
+    - [Mechanical Seal MS-45, SUPPLIED_BY, Hydrodrive]
+    - [Turbine NK-16ST, SUPPLIED_BY, TurboMash]
+    - [Hydrodrive, LOCATED_IN, Penza]
+    - [TurboMash, LOCATED_IN, Samara]
+    - [VT-1207, TAG_OF, Pump P-12]
+    - [VT-1207, HAS_READING, "11.2 mm/s", "[SCADA 14:02] VT-1207 | vibration | 11.2 mm/s | status: ALARM"]
+    - [PT-0931, TAG_OF, GCU-16]
+    - [PT-0931, HAS_READING, "7.4 MPa", "[SCADA 14:02] PT-0931 | discharge pressure | 7.4 MPa | status: NORMAL"]
+    - ["K-1 (column)", FEEDS, Pump P-12, "According to the process diagram, the bottoms of column K-1 go to the suction of pump P-12."]
+    - [Pump P-12, FEEDS, Heat Exchanger E-3]
+    - [Heat Exchanger E-3, FEEDS, Furnace F-1]
+    - [Mechanical Seal MS-45, MADE_OF, EPDM]
+    - [Kerosene fraction, DEGRADES, EPDM, "Chemical resistance table: EPDM is not resistant to petroleum products; the kerosene fraction causes swelling and failure of EPDM."]
+    - [Pump P-12, POWERED_BY, Feeder FD-3]
+    - [Pump P-14, POWERED_BY, Feeder FD-3, "Power supply diagram: standby pump P-14 is fed from feeder FD-3."]
+    - [Pump P-21, POWERED_BY, Feeder FD-5]
+    - [Pump P-12, HAS_FEATURE, explosion protection, "Datasheet: pump P-12, explosion-proof design (explosion protection 1ExdIIBT4)."]
+    - [Pump P-14, HAS_FEATURE, explosion protection, "Datasheet: pump P-14, explosion protection 1ExdIIBT4, standby."]
+    - [Pump P-21, HAS_FEATURE, general-purpose design, "Datasheet: pump P-21, general-purpose design, installed in the cooling-water pump house."]
+    - [GCU-16, REPAIRED_BY, UralTurboService, "Report 2023-04: the overhaul of GCU-16 was carried out by UralTurboService LLC."]
+    - [GCU-16, REPAIRED_BY, UralTurboService, "Letter: for GCU-16 we expect spare parts from UTS by the end of the month."]
+    - [GCU-16, REPAIRED_BY, TurboMash, "Report 2024-02: rotor balancing of GCU-16 was done by TurboMash."]
+    - [GCU-16, REPAIRED_BY, Gasmontazh, "Work permit: replacement of the GCU-16 piping, contractor — Gasmontazh."]
+    - [GCU-16, REPAIRED_BY, Diagnostics Centre, "Report: vibration diagnostics of GCU-16 were performed by Diagnostics Centre."]
+    - [Clogging of filter FL-2, NEXT, Suction pressure drop, "[02:10] Because of the clogging of filter FL-2, a suction pressure drop was recorded at the pump."]
+    - [Suction pressure drop, NEXT, Pump cavitation, "[02:25] At low suction pressure, pump cavitation began."]
+    - [Pump cavitation, NEXT, Mechanical seal failure, "[02:40] Cavitation led to mechanical seal failure."]
+    - [Mechanical seal failure, NEXT, Product leak, "[02:44] ALARM: after the seal failure a product leak started, the pump was stopped."]
+    - {s: Pump P-12, r: HAS_SETPOINT, o: "7.1 mm/s", attrs: {valid_from: "2021-03-01"},
+       text: "[Rev. 2021-03-01] Vibration trip setpoint of pump P-12: 7.1 mm/s."}
+    - {s: Pump P-12, r: HAS_SETPOINT, o: "4.5 mm/s", attrs: {valid_from: "2024-06-10"},
+       text: "[Rev. 2024-06-10] After the upgrade the vibration trip setpoint of pump P-12 was lowered to 4.5 mm/s."}
+    - ["K-1 (compressor)", HAS_FAULT, surge, "Defect log: surge was recorded on compressor K-1 during start-up."]
+    - ["K-1 (column)", HAS_FAULT, tray corrosion, "Defect log: tray corrosion was found in the upper section of column K-1."]
+    - {s: Operator Ilyin, r: REPORTS_TO, o: Dispatcher Gromova, attrs: {scope: shift A},
+       text: "[Shift A log] Operator Ilyin to Gromova: 'requesting permission to switch the pumps'."}
+    - {s: Machinist Yusupov, r: REPORTS_TO, o: Dispatcher Gromova, attrs: {scope: shift A},
+       text: "[Shift A log] Machinist Yusupov to Gromova: 'the unit is ready to start, waiting for the command'."}
+    - {s: Fitter Demin, r: REPORTS_TO, o: Dispatcher Gromova, attrs: {scope: shift A},
+       text: "[Shift A log] Fitter Demin to Gromova: 'a work permit is needed for the opening'."}
+    - [Vostok Refinery, HAS_CONTRACT, Hydrodrive, "A supply contract for 2025 has been signed between Vostok Refinery and Hydrodrive."]
+
+documents:
+  - {text: "Pump P-12B was written off in 2019 and is not part of the CDU-6 unit."}
+  - {text: "[SCADA 14:02] VT-1307 | vibration | 2.1 mm/s | status: NORMAL"}
+  - {text: "Fluoroelastomer (FKM) is resistant to petroleum products and is recommended for seals on light fractions."}
+  - {id: expo, mentions: [Vostok Refinery, TurboMash],
+     text: "Vostok Refinery, TurboMash and other companies took part in the industry exhibition; prospects for cooperation were discussed."}
+
+generators:
+  - {id: ien-hierarchy, kind: path, category: hierarchy, path: ["~CONTAINS*"], require: path, leaf_only: true, min_hops: 2,
+     question: "Reconstruct the full containment chain: what is “{start}” part of, up to the unit or shop?"}
+  - {id: ien-foreman, kind: path, category: multi_hop, path: [MAINTAINED_BY, LED_BY],
+     question: "Who leads the crew that maintains “{start}”?"}
+  - {id: ien-permit, kind: path, category: multi_hop, path: [MAINTAINED_BY, LED_BY, HAS_PERMIT],
+     question: "What electrical safety clearance does the leader of the crew maintaining “{start}” hold?"}
+  - {id: ien-vendor-city, kind: path, category: multi_hop, path: [CONTAINS, SUPPLIED_BY, LOCATED_IN],
+     question: "In which city is the manufacturer of the components that are part of “{start}”?"}
+  - {id: ien-tag, kind: path, category: alias, path: [~TAG_OF, HAS_READING],
+     question: "What is the current sensor reading on “{start}”?"}
+  - {id: ien-flow, kind: path, category: directionality, path: [~FEEDS], forbid_path: [FEEDS],
+     question: "From which apparatus does product come into “{start}”?"}
+  - id: ien-material
+    kind: pair
+    category: hidden_rule
+    path: [DEGRADES, ~MADE_OF]
+    question: "Is it acceptable to use “{b}” in contact with the medium “{a}”?"
+    verdict: [[unacceptable, not acceptable, must not, not resistant, degrad, not recommended, swell]]
+    forbid: [acceptable]
+    answer: "Unacceptable: “{a}” degrades {mid}, and the seals of “{b}” are made of {mid}."
+  - id: ien-feeder
+    kind: pair
+    category: common_neighbor
+    path: [POWERED_BY, ~POWERED_BY]
+    symmetric: true
+    question: "Do “{a}” and “{b}” share a single point of failure in their power supply?"
+    verdict: [["yes", share, same, common, single point]]
+    forbid: [independent]
+    answer: "Yes: both are fed from “{mid}” — a common single point of failure."
+  - {id: ien-exproof, kind: set_difference, category: negation, type: Pump, rel: HAS_FEATURE, objects: [explosion protection],
+     question: "Which pumps do NOT have {o}?"}
+  - {id: ien-contractors, kind: aggregate, category: aggregation, rel: REPAIRED_BY,
+     question: "List all the unique organisations that performed work on “{s}” and give their exact number."}
+  - {id: ien-incident, kind: path, category: causal, start_type: Event, path: [~NEXT], forbid_path: [~NEXT, ~NEXT],
+     question: "What immediately preceded the event “{start}” in the incident timeline?"}
+  - {id: ien-root, kind: path, category: causal, only: [Product leak], path: ["~NEXT*"],
+     question: "What is the root cause of the event “{start}”?"}
+  - {id: ien-setpoint, kind: latest, category: temporal, rel: HAS_SETPOINT,
+     question: "What vibration trip setpoint is currently in force for “{s}”?"}
+  - {id: ien-homonym, kind: path, category: disambiguation, start_type: Compressor, path: [HAS_FAULT], forbid_homonyms: true,
+     question: "What fault was recorded on compressor {start}?"}
+  - {id: ien-hub, kind: centrality, category: centrality, rel: REPORTS_TO, scope_attr: scope, forbid_type: Chief,
+     question: "Through whom do all operational decisions actually pass ({scope})? Who is the bottleneck?"}
+  - id: ien-contract
+    kind: pair
+    category: false_link
+    expect: absent
+    path: [HAS_CONTRACT]
+    question: "Is there a supply contract in force between “{a}” and “{b}”?"
+    verdict: [["no", not confirmed, no contract, no evidence, none, not signed]]
+    forbid: ["yes"]
+    answer: "No: a contract between {a} and {b} is not confirmed."
+  - {id: ien-abstain, kind: missing, category: abstention, rel: HAS_SETPOINT, answer: "The documents do not say.",
+     question: "What vibration trip setpoint is currently in force for “{s}”?"}
+
+settings:
+  max_hops: 6
+  weights: {hierarchy: 2, causal: 2, hidden_rule: 2}

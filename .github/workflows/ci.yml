@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# новая сборка той же ветки отменяет предыдущую: устаревшие результаты не нужны
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: ubuntu-latest

@@ -67,8 +67,8 @@ answers for paraphrases without changing the strict score.
 
 ## Domain packs and languages
 
-Built-in packs: `core_en` (English), `core`, `industrial`, `legal`, `healthcare`, `finance`
-(content in Russian; names and descriptions are shown in the UI language). A pack is a single
+Built-in packs in English: `core_en`, `industrial_en`, `legal_en`. In Russian: `core`, `industrial`,
+`legal`, `healthcare`, `finance` (names and descriptions are shown in the UI language). A pack is a single
 YAML file — see [packs/template.yaml](packs/template.yaml) — and can be uploaded through the UI.
 
 The interface is available in Russian and English (RU / EN switcher in the header). REST API
