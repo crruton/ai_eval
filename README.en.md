@@ -71,8 +71,12 @@ Every built-in pack exists in English and in Russian: `core_en`, `industrial_en`
 `healthcare_en`, `finance_en` mirror `core`, `industrial`, `legal`, `healthcare`, `finance` case for case. A pack is a single
 YAML file — see [packs/template.yaml](packs/template.yaml) — and can be uploaded through the UI.
 
-The interface is available in Russian and English (RU / EN switcher in the header). REST API
-messages and the Markdown export are in Russian; the UI translates them when shown.
+The interface is available in Russian and English (RU / EN switcher in the header). The REST API
+answers in English when the request carries `Accept-Language: en` (error messages and the Markdown
+export); without the header it answers in Russian.
+
+Projects can be shared with a **team**: admins manage membership, editors start runs and change
+settings, viewers only read reports.
 
 ## A pack from your own documents
 

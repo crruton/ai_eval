@@ -14,6 +14,7 @@ export async function api(path, { method = "GET", body, raw = false } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (bearer) headers["Authorization"] = "Bearer " + bearer;
+  headers["Accept-Language"] = lang;   // сервер отвечает на языке интерфейса, а не браузера
   let resp;
   try {
     resp = await fetch("/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });

@@ -235,3 +235,25 @@ def test_concurrent_start_migrates_once(tmp_path):
     db = DB(path)
     assert db.one("PRAGMA user_version")[0] == len(__import__("app.db", fromlist=["MIGRATIONS"]).MIGRATIONS)
     assert db.one("SELECT COUNT(*) c FROM results")["c"] == 0
+
+
+def test_api_answers_in_english_when_asked(client):
+    """Сообщения об ошибках и экспорт переводятся тем же словарём, что и интерфейс."""
+    en = {"Accept-Language": "en-US,en;q=0.9"}
+    assert client.get("/v1/auth/me").json()["message"] == "Требуется вход"                  # по умолчанию — русский
+    assert client.get("/v1/auth/me", headers=en).json()["message"] == "Sign-in required"
+    assert client.get("/v1/auth/me", headers={"Accept-Language": "ru,en;q=0.5"}).json()["message"] == "Требуется вход"
+    register(client)
+    pid = project(client, "core_en")["id"]
+    bad = client.put(f"/v1/projects/{pid}", json={"triples_text": "a; NOPE; b"}, headers=en).json()
+    assert bad["message"] == "Check the pack extension" and bad["errors"][0].startswith("Relations, line 1: relation “NOPE” is not in the pack")
+    limit = client.post("/v1/projects/x/runs", json={}, headers=en)
+    assert limit.json()["message"] == "Project not found"
+    rid = client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid)["id"]}).json()["id"]
+    wait(client, rid)
+    md = client.get(f"/v1/runs/{rid}/export?format=md", headers=en).text
+    assert "| Graph score |" in md and "## Failure profile" in md and "## Failed cases" in md and "Chains (multi-hop)" in md
+    import re
+    leftovers = [line for line in md.splitlines() if re.search("[А-Яа-яЁё]", line)]
+    assert leftovers == [], leftovers[:3]
+    assert "| Графовый балл |" in client.get(f"/v1/runs/{rid}/export?format=md").text

@@ -65,6 +65,10 @@ require('fs').mkdirSync(OUT, { recursive: true });
   await page.fill('input[type=email]', 'bad'); await page.fill('input[type=password]', 'password123');
   await page.evaluate(() => document.querySelector('form').noValidate = true); await page.click('text=Finish sign-up'); await page.waitForSelector('.note.err'); await scan('upgrade error');
   await page.fill('input[type=email]', `en${Date.now()}@example.com`); await page.click('text=Finish sign-up'); await page.waitForSelector('text=API keys'); await scan('account');
+  await page.fill('input[placeholder*="RAG Platform"]', 'QA team'); await page.click('text=Create team'); await page.waitForSelector('strong:has-text("QA team")'); await scan('teams');
+  await page.fill('input[placeholder="colleague\'s email"]', 'nobody@example.com'); await page.click('text=Add member'); await page.waitForSelector('.note.err'); await scan('team error');
+  await page.goto(`${B}/app#/p/${pid}/settings`); await page.waitForSelector('h3:has-text("Project access")'); await scan('project access');
+  await page.goto(B + '/app#/account'); await page.waitForSelector('text=API keys');
   await page.click('text=Create key'); await page.waitForSelector('code:has-text("ak_")'); await scan('key created');
   for (const r of ['forgot', 'reset/bad', 'verify/bad']) { await page.goto(B + '/app#/' + r); await page.waitForTimeout(500); await scan(r); }
   await page.goto(B + '/app#/nope'); await page.waitForTimeout(400); await scan('404');

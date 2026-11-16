@@ -79,6 +79,16 @@ MIGRATIONS = [
     ALTER TABLE runs ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE runs ADD COLUMN secret TEXT;
     """,
+    # Команды: проект можно открыть участникам команды с ролью admin, editor или viewer.
+    """
+    CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_members (
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (team_id, user_id));
+    ALTER TABLE projects ADD COLUMN team_id TEXT;
+    CREATE INDEX IF NOT EXISTS projects_by_team ON projects(team_id);
+    """,
 ]
 
 

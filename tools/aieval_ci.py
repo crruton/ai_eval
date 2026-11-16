@@ -22,7 +22,7 @@ def call(base: str, key: str, path: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(
         base + "/v1" + path, method="POST" if body is not None else "GET",
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept-Language": "en"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.load(resp)

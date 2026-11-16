@@ -84,7 +84,7 @@ async function viewProjects() {
     const lr = p.last_run;
     return h("a", { class: "card pick", href: "#/p/" + p.id, style: { display: "block", color: "inherit", textDecoration: "none" } },
       h("div", { class: "row spread" }, h("h3", {}, p.name), lr ? statusBadge(lr.status) : h("span", { class: "badge" }, "нет прогонов")),
-      h("div", { class: "small muted" }, p.pack_name),
+      h("div", { class: "small muted" }, p.pack_name, p.team_name ? h("span", { class: "badge", style: { marginLeft: "6px" }, title: "Проект открыт команде" }, "👥 " + p.team_name) : null),
       lr && lr.graph_score !== null && lr.graph_score !== undefined
         ? h("div", { style: { marginTop: "12px" } }, h("span", { style: { fontSize: "28px", fontWeight: 700 } }, String(lr.graph_score)),
           h("span", { class: "muted small" }, ` из 100 · Pass Rate ${pct(lr.pass_rate)} · ${lr.target_name}`))
@@ -434,6 +434,18 @@ async function viewProject(pid, tab = "runs") {
       if (!targets.length) add();
     },
     async settings() {
+      if (project.role === "owner" && !S.user.is_guest) {
+        const teams = (await api("/teams")).filter((t) => t.role !== "viewer");
+        const sel = h("select", { style: { width: "auto", minWidth: "220px" }, "aria-label": "Доступ к проекту" },
+          h("option", { value: "" }, "Только я"), teams.map((t) => h("option", { value: t.id, selected: t.id === project.team_id }, "Команда: " + t.name)));
+        body.append(h("div", { class: "card row spread", style: { marginBottom: "14px" } },
+          h("div", {}, h("h3", {}, "Доступ к проекту"), h("div", { class: "hint" }, teams.length ? "Откройте проект команде — участники увидят прогоны и смогут работать с ним согласно своим ролям." : "Чтобы открыть проект коллегам, создайте команду в разделе «Аккаунт и API».")),
+          h("div", { class: "row" }, sel, actionBtn("Применить", "", async () => {
+            try { project = await api(`/projects/${pid}`, { method: "PUT", body: { team_id: sel.value } }); toast(sel.value ? "Проект открыт команде" : "Проект снова личный"); }
+            catch (e) { toast(e.message); } }))));
+      } else if (project.role !== "owner") {
+        body.append(h("div", { class: "note", style: { marginBottom: "14px" } }, `Проект команды «${project.team_name}», создатель — ${project.owner_email}. Ваша роль: ${project.role}.`));
+      }
       body.append(settingsForm(project, { onSaved: (p) => { project = p; } }),
         h("div", { class: "card row spread", style: { marginTop: "22px" } }, h("div", {}, h("h3", {}, "Удалить проект"), h("div", { class: "hint" }, "Вместе с подключениями и всеми прогонами. Отменить нельзя.")),
           actionBtn("Удалить проект", "danger", () => confirmDo(`Удалить проект «${project.name}» со всеми прогонами?`, async () => { await api("/projects/" + pid, { method: "DELETE" }); go("#/"); }))));
@@ -587,8 +599,33 @@ async function viewPack(id) {
 }
 
 // ----------------------------------------------------------------- аккаунт
+/** Команды: общий доступ к проектам с ролями. */
+function teamsCard(teams) {
+  const ROLE = { admin: "администратор", editor: "редактор", viewer: "наблюдатель" };
+  const name = h("input", { placeholder: "Например: Платформа RAG", style: { maxWidth: "280px" } });
+  const out = h("div");
+  const fail = (e) => clear(out).append(errorNote(e));
+  return h("div", { class: "card stack" },
+    h("div", {}, h("h3", {}, "Команды"), h("p", { class: "hint" }, "Команда открывает проекты коллегам. Редактор запускает прогоны и меняет настройки, наблюдатель только смотрит отчёты, администратор управляет составом. Проект открывается команде на вкладке «Настройки домена».")),
+    out,
+    teams.map((t) => {
+      const email = h("input", { type: "email", placeholder: "почта коллеги", style: { maxWidth: "240px" } });
+      const role = h("select", { style: { width: "auto" }, "aria-label": "Роль" }, Object.entries(ROLE).filter(([k]) => k !== "admin").concat([["admin", ROLE.admin]]).map(([k, v]) => h("option", { value: k }, v)));
+      const admin = t.role === "admin";
+      return h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "12px" } },
+        h("div", { class: "row spread" }, h("div", { class: "row" }, h("strong", {}, t.name), h("span", { class: "badge" }, ROLE[t.role]), h("span", { class: "small muted" }, plural(t.projects, "проект", "проекта", "проектов"))),
+          admin ? actionBtn("Удалить команду", "sm danger", () => confirmDo(`Удалить команду «${t.name}»? Проекты останутся у своих создателей, но перестанут быть общими.`, async () => { try { await api("/teams/" + t.id, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null),
+        h("ul", { class: "facts" }, t.members.map((m) => h("li", { class: "row spread" }, h("span", {}, m.email, " ", h("span", { class: "badge" }, ROLE[m.role]), m.me ? h("span", { class: "small muted" }, " это вы") : null),
+          admin || m.me ? actionBtn(m.me ? "Выйти из команды" : "Убрать", "sm", () => confirmDo(m.me ? `Выйти из команды «${t.name}»? Доступ к её проектам пропадёт.` : `Убрать ${m.email} из команды?`, async () => { try { await api(`/teams/${t.id}/members/${m.user_id}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null))),
+        admin ? h("div", { class: "row" }, email, role, actionBtn("Добавить участника", "sm", async () => {
+          try { await api(`/teams/${t.id}/members`, { method: "POST", body: { email: email.value, role: role.value } }); route(); } catch (e) { fail(e); } })) : null);
+    }),
+    h("div", { class: "row", style: { borderTop: teams.length ? "1px solid var(--line)" : "0", paddingTop: teams.length ? "12px" : "0" } }, name,
+      actionBtn("Создать команду", "", async () => { try { await api("/teams", { method: "POST", body: { name: name.value } }); route(); } catch (e) { fail(e); } })));
+}
+
 async function viewAccount() {
-  const keys = await api("/api-keys");
+  const [keys, teams] = await Promise.all([api("/api-keys"), api("/teams")]);
   const out = h("div");
   const upgrade = () => {
     const email = h("input", { type: "email", autocomplete: "email", required: true }), pass = h("input", { type: "password", autocomplete: "new-password", minlength: 8, required: true });
@@ -605,6 +642,7 @@ async function viewAccount() {
   page("account", head("Аккаунт и API"),
     h("div", { class: "stack" },
       S.user.is_guest ? upgrade() : h("div", { class: "card" }, h("h3", {}, S.user.email), h("div", { class: "hint" }, `Лимиты: ${S.user.limits.runs_per_day} прогонов в сутки, ${S.user.limits.projects} проектов.`)),
+      S.user.is_guest ? null : teamsCard(teams),
       S.user.is_guest ? null : accountSecurity(),
       S.user.is_guest ? null : h("div", { class: "card stack" }, h("div", {}, h("h3", {}, "API-ключи"), h("p", { class: "hint" }, "Для скриптов и CI. Ключ даёт те же права, что и ваш аккаунт; секрет показывается один раз.")),
         out,
