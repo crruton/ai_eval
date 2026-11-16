@@ -1,0 +1,86 @@
+# AI Eval — graph-based RAG testing
+
+[Русский](README.md) · **English**
+
+A public service: connect **your own RAG**, pick a domain and get a report showing which kinds
+of reasoning it gets wrong — chains, hierarchies, negation, aggregation, versions over time —
+and what to do about it.
+
+Questions and gold answers are not written by hand: they are **generated from the knowledge
+graph** of a domain pack. The correct answer is the result of a graph operation (path
+traversal, neighbour intersection, set difference, aggregation with entity normalisation,
+latest version, betweenness centrality).
+
+The requirements, user journeys, UI requirements and backlog live in [docs/](docs/) (in Russian).
+
+## Run it
+
+**Executable (Windows, Linux, macOS).** Download `aieval.exe` from the
+[GitHub Actions builds](../../actions/workflows/build-app.yml) (artifact `aieval-windows`) or
+from a release and start it. It runs the server on this computer, picks a free port and opens
+the browser. No Python needed. Options: `--port`, `--data-dir`, `--no-browser`.
+
+**Docker Compose.**
+
+```bash
+cp deploy/.env.example deploy/.env      # set SECRET_KEY
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+**From source.**
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --port 8080        # or: python -m app
+```
+
+Open <http://localhost:8080> and click “Try without signing up”.
+
+## Connect your RAG
+
+1. Create a project and choose a domain pack.
+2. Download the pack corpus (JSONL: `id`, `text`) and index it in your RAG.
+3. Add a connection. The service sends a question and reads the answer from JSON:
+   simple `{"question": …}` → `answer` / `contexts`, an OpenAI-compatible chat endpoint, or
+   your own body template and field paths.
+4. Test the connection, then start a run.
+
+Not reachable from the internet? Download the questions, run them on your side and upload the
+answers as a file, or use the executable / a self-hosted install.
+
+## The report
+
+| Metric | Meaning |
+|---|---|
+| **Graph score** | Mean Pass Rate across categories, weighted by domain settings, 0–100 |
+| **Pass Rate** | Share of cases with all required facts and no forbidden ones, with a 95% Wilson interval |
+| **Fact Recall** | Share of required facts found in the answer |
+| **Context Recall** | Share of the needed documents among the contexts your RAG returned |
+| **Path Coverage** | Share of gold graph-path nodes visible in the answer or contexts |
+
+Plus breakdowns by 13 graph capabilities and by reasoning depth, a failure profile with
+recommendations, a per-case view with the reasoning subgraph, run comparison, export
+(JSON / CSV / Markdown) and a public link. Scoring is deterministic, with no LLM judge.
+
+## Domain packs and languages
+
+Built-in packs: `core_en` (English), `core`, `industrial`, `legal`, `healthcare`, `finance`
+(content in Russian; names and descriptions are shown in the UI language). A pack is a single
+YAML file — see [packs/template.yaml](packs/template.yaml) — and can be uploaded through the UI.
+
+The interface is available in Russian and English (RU / EN switcher in the header). REST API
+messages and the Markdown export are in Russian; the UI translates them when shown.
+
+## Embedding and CI
+
+```html
+<script src="https://HOST/embed.js" data-widget="report" data-token="SHARE_TOKEN" data-lang="en"></script>
+<script src="https://HOST/embed.js" data-widget="check" data-pack="core_en" data-lang="en"></script>
+```
+
+```bash
+AIEVAL_KEY=ak_... python tools/aieval_ci.py --url $HOST --project $PROJECT --target $TARGET --min-score 70
+```
+
+API reference: `/v1/docs`. Tests: `pip install -r requirements-dev.txt && pytest`.
