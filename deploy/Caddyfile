@@ -1,0 +1,9 @@
+# Обратный прокси с автоматическим HTTPS (Let's Encrypt). DOMAIN задаётся в deploy/.env.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy aieval:8080
+	log {
+		output stdout
+		format json
+	}
+}

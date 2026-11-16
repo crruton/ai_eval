@@ -10,7 +10,7 @@ a = Analysis(
     [str(root / "deploy" / "aieval_entry.py")],
     pathex=[str(root)],
     datas=[(str(root / "packs"), "packs"), (str(root / "web"), "web")],
-    hiddenimports=collect_submodules("uvicorn") + collect_submodules("app"),
+    hiddenimports=collect_submodules("uvicorn") + collect_submodules("app") + ["anthropic", "pypdf"],
     excludes=["pytest", "tkinter"],
 )
 pyz = PYZ(a.pure)

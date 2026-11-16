@@ -43,8 +43,20 @@ def err(status: int, msg: str, **extra):
 access_log = logging.getLogger("aieval.access")
 
 
+def setup_logging() -> None:
+    """Журнал сервиса идёт в stdout: его собирает Docker или systemd. Строки доступа — JSON."""
+    root = logging.getLogger("aieval")
+    if not root.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        root.addHandler(handler)
+        root.setLevel(logging.INFO)
+        root.propagate = False
+
+
 def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     cfg = cfg or Settings()
+    setup_logging()
     problems = cfg.production_problems()
     if problems:
         raise RuntimeError("Конфигурация не готова для ENV=production:\n  - " + "\n  - ".join(problems))

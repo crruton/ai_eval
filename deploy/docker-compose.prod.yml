@@ -1,0 +1,36 @@
+# Боевой запуск: сервис за Caddy с автоматическим HTTPS.
+#   cp deploy/.env.example deploy/.env   # задайте DOMAIN, SECRET_KEY, PUBLIC_URL
+#   docker compose -f deploy/docker-compose.prod.yml up -d --build
+# DNS-запись DOMAIN должна указывать на этот сервер, порты 80 и 443 — открыты.
+services:
+  aieval:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    env_file: .env
+    environment:
+      ENV: production
+      SECURE_COOKIE: "true"
+      TRUST_PROXY: "true"          # настоящий IP клиента приходит от Caddy в X-Forwarded-For
+      ALLOW_PRIVATE_TARGETS: "false"
+    expose: ["8080"]
+    volumes:
+      - aieval-data:/data
+    restart: unless-stopped
+    # на остановку даётся время: выполняющийся прогон вернётся в очередь при следующем старте
+    stop_grace_period: 20s
+
+  caddy:
+    image: caddy:2
+    env_file: .env
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      aieval: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  aieval-data:
+  caddy-data:
+  caddy-config:

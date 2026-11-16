@@ -72,6 +72,21 @@ YAML file — see [packs/template.yaml](packs/template.yaml) — and can be uplo
 The interface is available in Russian and English (RU / EN switcher in the header). REST API
 messages and the Markdown export are in Russian; the UI translates them when shown.
 
+## A pack from your own documents
+
+“Domain packs” → “Build a pack from your own documents”. Upload PDF, DOCX or text: the service
+splits it into passages, extracts entities and relations, builds the graph and writes the case
+generators itself (chains, hierarchies, directionality, aggregation, negation, versions over
+time). You can review and edit the pack before saving. Gold answers are still computed from the
+graph. Extraction runs with Claude (the service's `ANTHROPIC_API_KEY` or the user's own key),
+with a local OpenAI-compatible model (Ollama, vLLM), or with a no-model rule baseline.
+
+## Production
+
+`deploy/docker-compose.prod.yml` runs the service behind Caddy with automatic HTTPS and strict
+start-up checks. The runbook — backups, upgrades, metrics, admin commands, abuse controls — is in
+[docs/05-production.md](docs/05-production.md) (in Russian).
+
 ## Embedding and CI
 
 ```html

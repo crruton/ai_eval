@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  browser:
+    # Сквозные сценарии в настоящем браузере: русский интерфейс и полнота английского перевода
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: pip install -r requirements.txt
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
+      - name: Start the service
+        run: |
+          DATA_DIR="$RUNNER_TEMP/data" ALLOW_PRIVATE_TARGETS=true nohup uvicorn app.main:app --port 8765 > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8765/healthz >/dev/null && break; sleep 1; done
+      - run: node tests/e2e/walk.js shots
+      - run: node tests/e2e/crawl_en.js shots
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: browser-failure, path: "shots\nserver.log"}
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t aieval .
+      - name: The image starts and answers
+        run: |
+          docker run -d --name aieval -p 8080:8080 -e SECRET_KEY=ci-secret aieval
+          for i in $(seq 1 30); do curl -sf localhost:8080/readyz && break; sleep 1; done
+          curl -sf localhost:8080/readyz
