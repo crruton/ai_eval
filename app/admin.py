@@ -1,0 +1,84 @@
+"""Администрирование из командной строки: `python -m app.admin <команда>`.
+
+    stats                     сколько пользователей, проектов, прогонов
+    users                     список зарегистрированных пользователей
+    set-password EMAIL        задать пароль (когда почта для сброса не настроена)
+    verify EMAIL              отметить почту подтверждённой
+    delete-user EMAIL         удалить аккаунт со всеми данными
+    backup PATH               согласованная копия базы без остановки сервиса
+    sweep                     убрать истёкшие сессии и брошенные гостевые аккаунты
+    check-config              проверить настройки для ENV=production
+"""
+from __future__ import annotations
+
+import getpass
+import sys
+import time
+
+from .config import Settings
+from .db import DB
+from .jobs import Janitor
+from .security import hash_password
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    cfg = Settings()
+    cmd = args[0] if args else ""
+    if cmd == "check-config":
+        problems = Settings.production_problems(type("C", (), {**cfg.__dict__, "env": "production"})())
+        for p in problems:
+            print("  -", p)
+        print("OK: настройки годятся для production" if not problems else f"Проблем: {len(problems)}")
+        return 1 if problems else 0
+    if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep"):
+        print(__doc__)
+        return 2
+    db = DB(cfg.db_path)
+    need_arg = cmd in ("set-password", "verify", "delete-user", "backup")
+    if need_arg and len(args) < 2:
+        print(__doc__)
+        return 2
+    if cmd == "stats":
+        for label, sql in [("зарегистрированных пользователей", "SELECT COUNT(*) c FROM users WHERE is_guest=0"),
+                           ("гостей", "SELECT COUNT(*) c FROM users WHERE is_guest=1"),
+                           ("проектов", "SELECT COUNT(*) c FROM projects"), ("прогонов", "SELECT COUNT(*) c FROM runs"),
+                           ("прогонов за сутки", f"SELECT COUNT(*) c FROM runs WHERE created_at>{time.time() - 86400}"),
+                           ("извлечений графа", "SELECT COUNT(*) c FROM extractions"),
+                           ("своих пакетов", "SELECT COUNT(*) c FROM custom_packs")]:
+            print(f"{db.one(sql)['c']:>8}  {label}")
+    elif cmd == "users":
+        for u in db.q("SELECT * FROM users WHERE is_guest=0 ORDER BY created_at"):
+            seen = time.strftime("%Y-%m-%d", time.localtime(u["last_seen_at"])) if u["last_seen_at"] else "—"
+            print(f"{u['email']:<40} создан {time.strftime('%Y-%m-%d', time.localtime(u['created_at']))}  был {seen}"
+                  f"  {'почта подтверждена' if u['email_verified'] else 'почта не подтверждена'}")
+    elif cmd == "backup":
+        db.backup(args[1])
+        print("Копия сохранена:", args[1])
+    elif cmd == "sweep":
+        print(Janitor(db, cfg.guest_ttl_days).sweep())
+    else:
+        user = db.one("SELECT * FROM users WHERE email=?", args[1].strip().lower())
+        if not user:
+            print("Пользователь не найден:", args[1])
+            return 1
+        if cmd == "set-password":
+            password = args[2] if len(args) > 2 else getpass.getpass("Новый пароль: ")
+            if len(password) < 8:
+                print("Пароль должен быть не короче 8 символов")
+                return 1
+            db.x("UPDATE users SET password_hash=? WHERE id=?", hash_password(password), user["id"])
+            db.x("DELETE FROM sessions WHERE user_id=?", user["id"])
+            print("Пароль обновлён, активные сессии закрыты")
+        elif cmd == "verify":
+            db.x("UPDATE users SET email_verified=1 WHERE id=?", user["id"])
+            print("Почта отмечена подтверждённой")
+        else:
+            db.x("DELETE FROM users WHERE id=?", user["id"])
+            db.x("DELETE FROM runs WHERE user_id=?", user["id"])
+            print("Аккаунт удалён")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -50,7 +50,12 @@ function viewLogin() {
       h("div", { class: "row spread small" },
         S.meta.allow_registration ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); mode = mode === "login" ? "register" : "login"; draw(); } },
           mode === "login" ? "Нет аккаунта? Зарегистрироваться" : "Уже есть аккаунт? Войти") : h("span"),
-        S.meta.allow_guests ? h("a", { href: "#/start" }, "Попробовать без регистрации →") : null));
+        S.meta.allow_guests ? h("a", { href: "#/start" }, "Попробовать без регистрации →") : null),
+      mode === "login" ? h("a", { class: "small", href: "#/forgot" }, "Забыли пароль?") : null,
+      mode === "register" && (S.meta.terms_url || S.meta.privacy_url) ? h("div", { class: "small muted" }, "Создавая аккаунт, вы принимаете ",
+        S.meta.terms_url ? h("a", { href: S.meta.terms_url, target: "_blank", rel: "noopener" }, "условия использования") : null,
+        S.meta.terms_url && S.meta.privacy_url ? " и " : null,
+        S.meta.privacy_url ? h("a", { href: S.meta.privacy_url, target: "_blank", rel: "noopener" }, "политику конфиденциальности") : null, ".") : null);
     email.focus();
   };
   page(null, box);
@@ -297,6 +302,7 @@ async function viewWizard(pid, stepArg) {
       drawCards();
       const err = h("div");
       body.append(h("div", { class: "stack" }, h("p", { class: "muted" }, "Пакет задаёт граф знаний, корпус документов и вопросы. Свой пакет можно загрузить в разделе «Доменные пакеты»."), cards,
+        h("div", {}, h("a", { href: "#/extract" }, "Нужен свой домен? Соберите пакет из своих документов →")),
         h("label", { class: "field", style: { maxWidth: "420px" } }, "Название проекта", name, h("span", { class: "hint" }, "Необязательно — по умолчанию возьмём название пакета")), err,
         h("div", {}, actionBtn("Далее →", "primary", async () => {
           try { project = await api("/projects", { method: "POST", body: { pack_id: chosen, name: name.value } }); history.replaceState(null, "", `#/new/${project.id}/2`); step = 2; draw(); }
@@ -526,6 +532,9 @@ async function viewPacks() {
   const out = h("div");
   page("packs", head("Доменные пакеты"),
     h("div", { class: "stack" },
+      h("a", { class: "card pick row spread", href: "#/extract", style: { color: "inherit", textDecoration: "none" } },
+        h("div", {}, h("h3", {}, "Собрать пакет из своих документов"), h("div", { class: "small muted" }, "Загрузите PDF, DOCX или текст — сервис сам извлечёт граф знаний и составит вопросы на рассуждение.")),
+        h("span", { class: "btn primary" }, "Начать →")),
       h("p", { class: "muted", style: { maxWidth: "50em" } }, "Пакет — это граф знаний домена, корпус документов и шаблоны вопросов. Новый домен добавляется файлом, без изменения кода."),
       h("div", { class: "grid cols-3" }, packs.map((p) => h("a", { class: "card pick", href: "#/packs/" + p.id, style: { display: "block", color: "inherit", textDecoration: "none" } },
         h("div", { class: "row spread" }, h("h3", {}, loc(p, "name")), h("span", { class: "row", style: { gap: "4px" } }, h("span", { class: "badge", title: "Язык пакета" }, p.language.toUpperCase()), h("span", { class: "badge" }, p.builtin ? loc(p, "domain") : "мой пакет"))),
@@ -577,6 +586,7 @@ async function viewAccount() {
   page("account", head("Аккаунт и API"),
     h("div", { class: "stack" },
       S.user.is_guest ? upgrade() : h("div", { class: "card" }, h("h3", {}, S.user.email), h("div", { class: "hint" }, `Лимиты: ${S.user.limits.runs_per_day} прогонов в сутки, ${S.user.limits.projects} проектов.`)),
+      S.user.is_guest ? null : accountSecurity(),
       S.user.is_guest ? null : h("div", { class: "card stack" }, h("div", {}, h("h3", {}, "API-ключи"), h("p", { class: "hint" }, "Для скриптов и CI. Ключ даёт те же права, что и ваш аккаунт; секрет показывается один раз.")),
         out,
         keys.length ? h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Название"), h("th", {}, "Ключ"), h("th", {}, "Создан"), h("th", {}, "Использован"), h("th", {}, ""))),
@@ -590,6 +600,169 @@ async function viewAccount() {
               h("div", { class: "row" }, h("code", { style: { wordBreak: "break-all" } }, k.key), h("button", { class: "btn sm", type: "button", onclick: () => copy(k.key) }, "Скопировать"))));
           } catch (e) { clear(out).append(errorNote(e)); }
         })), h("a", { href: "/v1/docs", target: "_blank", rel: "noopener", class: "small" }, "Справочник API ↗"))));
+}
+
+// --------------------------------------------------- пакет из своих документов
+const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+
+async function viewExtract(eid) {
+  if (eid) return viewExtraction(eid);
+  const [opts, past] = await Promise.all([api("/extractions/options"), api("/extractions")]);
+  const name = h("input", { placeholder: "Например: Регламенты отдела продаж" });
+  const files = h("input", { type: "file", multiple: true, accept: ".txt,.md,.pdf,.docx,.csv,.json,.log,.rst" });
+  const paste = h("textarea", { style: { minHeight: "140px", fontFamily: "var(--sans)" }, placeholder: "…или вставьте текст документов сюда" });
+  let mode = "llm", source = opts.server_llm ? "server" : "anthropic";
+  const key = h("input", { type: "password", autocomplete: "off", placeholder: "sk-ant-…" });
+  const baseUrl = h("input", { type: "url", placeholder: "http://localhost:11434/v1" });
+  const model = h("input", { placeholder: "qwen2.5:7b" });
+  const llmBox = h("div"), err = h("div");
+  const drawLlm = () => {
+    clear(llmBox);
+    if (mode !== "llm") return llmBox.append(h("div", { class: "note warn" }, "Без модели сервис распознаёт только явные формулировки: «входит в состав», «руководит», «расположен в», «принадлежит», «поставщик». Подходит для проверки и для закрытых контуров; для реальных документов лучше режим с моделью."));
+    const srcs = [opts.server_llm ? ["server", `Модель сервиса: ${opts.server_model}`] : null, ["anthropic", "Claude — свой ключ Anthropic API"], ["openai_compatible", "Своя модель: OpenAI-совместимый сервер (Ollama, vLLM…)"]].filter(Boolean);
+    llmBox.append(h("div", { class: "stack" },
+      h("label", { class: "field" }, "Какая модель читает документы",
+        h("select", { onchange: (e) => { source = e.target.value; drawLlm(); } }, srcs.map(([v, t]) => h("option", { value: v, selected: v === source }, t)))),
+      source === "anthropic" ? h("label", { class: "field" }, "Ключ Anthropic API", key,
+        h("span", { class: "hint" }, `Используется только для этой задачи, хранится зашифрованным и удаляется после завершения. Модель: ${opts.default_claude_model}.`)) : null,
+      source === "openai_compatible" ? h("div", { class: "grid cols-2" },
+        h("label", { class: "field" }, "Адрес сервера модели", baseUrl, h("span", { class: "hint" }, "Адрес API, оканчивающийся на /v1")),
+        h("label", { class: "field" }, "Название модели", model),
+        h("label", { class: "field" }, "Ключ доступа", key, h("span", { class: "hint" }, "Необязательно — если сервер его требует"))) : null,
+      source === "server" ? h("div", { class: "hint" }, "Документы будут отправлены модели, которую подключил владелец этого сервиса.") : null));
+  };
+  const modes = h("div", { class: "grid cols-2", role: "radiogroup", "aria-label": "Способ извлечения" });
+  const drawModes = () => { clear(modes).append([["llm", "С языковой моделью", "Модель читает документы и находит сущности и связи. Рекомендуется."],
+    ["rules", "Без модели", "Только явные шаблонные формулировки. Работает офлайн."]].map(([id, title, sub]) =>
+    h("button", { class: "card pick", type: "button", role: "radio", "aria-checked": String(mode === id), onclick: () => { mode = id; drawModes(); drawLlm(); } }, h("strong", {}, title), h("div", { class: "small muted" }, sub)))); };
+  drawModes(); drawLlm();
+  const submit = actionBtn("Построить граф и собрать пакет", "primary lg", async () => {
+    clear(err);
+    try {
+      const documents = [];
+      for (const f of files.files) {
+        if (/\.(pdf|docx)$/i.test(f.name)) documents.push({ name: f.name, data: b64(await f.arrayBuffer()) });
+        else documents.push({ name: f.name, text: await f.text() });
+      }
+      if (paste.value.trim()) documents.push({ name: tr("вставленный текст"), text: paste.value });
+      const body = { name: name.value, mode, documents };
+      if (mode === "llm" && source !== "server") body.llm = { provider: source, api_key: key.value, base_url: baseUrl.value, model: model.value };
+      const job = await api("/extractions", { method: "POST", body });
+      go("#/extract/" + job.id);
+    } catch (e) { clear(err).append(errorNote(e)); }
+  });
+  page("packs", head("Пакет из своих документов", [h("a", { href: "#/packs" }, "← Доменные пакеты")]),
+    h("div", { class: "stack" },
+      h("p", { class: "muted", style: { maxWidth: "52em" } }, "Загрузите свои документы — сервис извлечёт из них сущности и связи, построит граф знаний и сам составит вопросы на рассуждение: цепочки, иерархии, агрегацию, версии во времени. Эталонные ответы вычисляются по графу."),
+      h("div", { class: "card stack" },
+        h("label", { class: "field", style: { maxWidth: "460px" } }, "Название пакета", name),
+        h("label", { class: "field" }, "Документы", files, h("span", { class: "hint" }, `PDF, DOCX и текстовые файлы; всего до ${Math.round(opts.max_chars / 1000)} тыс. символов.`)),
+        paste),
+      modes, llmBox, err,
+      h("div", { class: "row" }, submit, h("span", { class: "hint" }, "После сборки вы увидите найденные связи и сможете поправить пакет до сохранения.")),
+      past.length ? h("div", { class: "card pad0" }, h("h3", { style: { padding: "12px" } }, "Прошлые сборки"),
+        h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Название"), h("th", {}, "Когда"), h("th", {}, "Статус"), h("th", { class: "num" }, "Связей"), h("th", { class: "num" }, "Кейсов"))),
+          h("tbody", {}, past.map((e) => h("tr", { class: "click", tabindex: "0", onclick: () => go("#/extract/" + e.id), onkeydown: (ev) => ev.key === "Enter" && go("#/extract/" + e.id) },
+            h("td", {}, e.name), h("td", { class: "nowrap" }, when(e.created_at)), h("td", {}, statusBadge(e.status)),
+            h("td", { class: "num" }, e.stats ? e.stats.relations : "—"), h("td", { class: "num" }, e.stats ? e.stats.cases : "—"))))))) : null));
+}
+
+async function viewExtraction(eid) {
+  const body = h("div");
+  page("packs", head("Пакет из своих документов", [h("a", { href: "#/extract" }, "← Новая сборка")]), body);
+  const tick = async () => {
+    const e = await api("/extractions/" + eid);
+    if (e.status === "queued" || e.status === "running") {
+      clear(body).append(h("div", { class: "card stack" }, h("h2", {}, e.status === "queued" ? "Задача в очереди" : "Читаем документы и строим граф…"),
+        h("div", { class: "progress", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": e.total || 1, "aria-valuenow": e.done }, h("i", { style: { width: (e.total ? (e.done / e.total) * 100 : 3) + "%" } })),
+        h("div", { class: "muted" }, e.total ? `Обработано частей: ${e.done} из ${e.total}. Страница обновится сама.` : "Страница обновится сама.")));
+      S.timer = setTimeout(() => tick().catch(() => {}), 1500);
+      return;
+    }
+    if (e.status === "failed") {
+      return clear(body).append(h("div", { class: "card empty" }, h("h2", {}, "Собрать пакет не удалось"), h("div", { class: "note err" }, e.error),
+        h("div", { style: { marginTop: "12px" } }, h("a", { class: "btn primary", href: "#/extract" }, "Попробовать ещё раз"))));
+    }
+    const s = e.stats, total = s.cases || 1, out = h("div");
+    const ta = h("textarea", { style: { minHeight: "320px" }, "aria-label": "Исходный текст пакета" }, e.source);
+    clear(body).append(h("div", { class: "stack" },
+      h("div", { class: "kpis" }, [["Фрагментов", s.passages], ["Сущностей", s.entities], ["Связей", s.relations], ["Видов связей", s.relation_types], ["Кейсов", s.cases]]
+        .map(([l, v]) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v" }, String(v))))),
+      s.coverage < 0.4 ? h("div", { class: "note warn" }, `Связи найдены только в ${pct(s.coverage)} фрагментов. ` + (s.mode === "rules" ? "Режим без модели видит лишь шаблонные формулировки — попробуйте режим с моделью." : "Остальные фрагменты останутся в корпусе как отвлекающие документы.")) : null,
+      s.cases < 10 ? h("div", { class: "note small" }, "Кейсов немного: добавьте документов с цепочками связей, списками и датированными изменениями, чтобы набор стал представительнее.") : null,
+      h("div", { class: "card" }, h("h3", { style: { marginBottom: "10px" } }, "Какие вопросы получились: доля кейсов по категориям"),
+        bars(Object.entries(s.categories).map(([c, n]) => ({ label: catTitle(c), value: n / total, note: String(n), tip: `${catTitle(c)}: ${plural(n, "кейс", "кейса", "кейсов")}` })))),
+      h("div", { class: "card stack" }, h("div", {}, h("h3", {}, "Проверьте пакет перед сохранением"),
+        h("p", { class: "hint" }, "Ниже — граф и шаблоны вопросов в формате пакета. Удалите неверные связи в разделе graph.edges, поправьте формулировки в generators — и сохраните. Эталонные ответы пересчитаются по графу.")),
+        ta, out,
+        h("div", { class: "row" },
+          actionBtn("Сохранить как пакет", "primary", async () => {
+            try { const p = await api("/packs", { method: "POST", body: { source: ta.value } }); toast(`Пакет «${p.name}» загружен: ${p.cases} кейсов`); go("#/packs/" + p.id); }
+            catch (ex) { clear(out).append(errorNote(ex)); }
+          }),
+          h("button", { class: "btn", type: "button", onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([ta.value], { type: "text/yaml" })), download: `${e.name}.yaml` }); a.click(); } }, "↓ Скачать YAML")))));
+  };
+  await tick();
+}
+
+// --------------------------------------------- сброс пароля и подтверждение почты
+function authCard(title, ...kids) { page(null, h("div", { class: "auth stack" }, h("h1", {}, title), ...kids)); }
+
+function viewForgot() {
+  const email = h("input", { type: "email", autocomplete: "email", required: true });
+  const out = h("div");
+  authCard("Сброс пароля", out, h("form", { class: "card stack", onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/auth/password/forgot", { method: "POST", body: { email: email.value } });
+      clear(out).append(h("div", { class: "note " + (r.mail_enabled ? "ok" : "warn") }, r.mail_enabled
+        ? "Если такой адрес зарегистрирован, мы отправили на него ссылку для сброса пароля. Она действует час."
+        : "На этом сервере не настроена отправка почты. Попросите администратора задать вам новый пароль."));
+    } catch (ex) { clear(out).append(errorNote(ex)); }
+  } }, h("label", { class: "field" }, "Почта", email), h("button", { class: "btn primary", type: "submit" }, "Отправить ссылку")),
+  h("a", { class: "small", href: "#/login" }, "← Ко входу"));
+}
+
+function viewReset(token) {
+  const pass = h("input", { type: "password", autocomplete: "new-password", minlength: 8, required: true });
+  const out = h("div");
+  authCard("Новый пароль", out, h("form", { class: "card stack", onsubmit: async (e) => {
+    e.preventDefault();
+    try { await api("/auth/password/reset", { method: "POST", body: { token, password: pass.value } }); S.user = null; toast("Пароль изменён — войдите с новым паролем"); go("#/login"); }
+    catch (ex) { clear(out).append(errorNote(ex)); }
+  } }, h("label", { class: "field" }, "Новый пароль", pass, h("span", { class: "hint" }, "Не короче 8 символов")), h("button", { class: "btn primary", type: "submit" }, "Сохранить пароль")));
+}
+
+async function viewVerify(token) {
+  try { await api("/auth/verify", { method: "POST", body: { token } }); if (S.user) S.user = await api("/auth/me"); authCard("Почта подтверждена", h("div", { class: "note ok" }, "✓ Спасибо! Адрес подтверждён."), h("a", { class: "btn primary", href: "#/" }, "К проектам")); }
+  catch (e) { authCard("Не удалось подтвердить почту", errorNote(e), h("a", { class: "btn", href: "#/account" }, "Запросить новую ссылку")); }
+}
+
+/** Безопасность аккаунта: подтверждение почты, смена пароля, выход на всех устройствах, удаление. */
+function accountSecurity() {
+  const cur = h("input", { type: "password", autocomplete: "current-password", required: true }), next = h("input", { type: "password", autocomplete: "new-password", minlength: 8, required: true });
+  const out = h("div"), verifyOut = h("div");
+  return [
+    !S.user.email_verified && (S.meta.mail_enabled || S.user.must_verify) ? h("div", { class: "note warn stack", style: { gap: "8px" } },
+      h("div", {}, h("strong", {}, "Почта не подтверждена. "), S.user.must_verify ? "Без подтверждения нельзя подключать внешний RAG и использовать модель." : "Подтвердите адрес, чтобы можно было восстановить доступ."),
+      verifyOut, h("div", {}, actionBtn("Отправить письмо ещё раз", "sm", async () => {
+        try { const r = await api("/auth/verify/resend", { method: "POST" }); clear(verifyOut).append(h("div", { class: "small" }, r.sent ? "Письмо отправлено." : "На этом сервере не настроена отправка почты — обратитесь к администратору.")); }
+        catch (e) { clear(verifyOut).append(errorNote(e)); }
+      }))) : null,
+    h("form", { class: "card stack", style: { maxWidth: "460px" }, onsubmit: async (e) => {
+      e.preventDefault();
+      try { await api("/auth/password/change", { method: "POST", body: { current: cur.value, password: next.value } }); cur.value = next.value = ""; clear(out); toast("Пароль изменён, другие устройства разлогинены"); }
+      catch (ex) { clear(out).append(errorNote(ex)); }
+    } }, h("h3", {}, "Смена пароля"), h("label", { class: "field" }, "Текущий пароль", cur), h("label", { class: "field" }, "Новый пароль", next, h("span", { class: "hint" }, "Не короче 8 символов")), out,
+    h("div", {}, h("button", { class: "btn", type: "submit" }, "Изменить пароль"))),
+    h("div", { class: "card row spread" }, h("div", {}, h("h3", {}, "Выйти на всех устройствах"), h("div", { class: "hint" }, "Закрывает все сессии, включая эту. API-ключи продолжат работать.")),
+      actionBtn("Выйти везде", "", async () => { await api("/auth/logout-all", { method: "POST" }); S.user = null; location.href = "/"; })),
+    h("div", { class: "card row spread" }, h("div", {}, h("h3", {}, "Удалить аккаунт"), h("div", { class: "hint" }, "Вместе со всеми проектами, прогонами, пакетами и ключами. Отменить нельзя.")),
+      actionBtn("Удалить аккаунт", "danger", async () => {
+        const password = prompt(tr("Чтобы удалить аккаунт со всеми данными, введите пароль:"));
+        if (!password) return;
+        try { await api("/auth/me", { method: "DELETE", body: { password } }); S.user = null; location.href = "/"; } catch (e) { toast(e.message); }
+      }))];
 }
 
 // ---------------------------------------------------------- публичный отчёт
@@ -610,6 +783,9 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   try {
     if (parts[0] === "start") return await viewQuickStart();
+    if (parts[0] === "forgot") return viewForgot();
+    if (parts[0] === "reset" && parts[1]) return viewReset(parts[1]);
+    if (parts[0] === "verify" && parts[1]) return await viewVerify(parts[1]);
     if (!S.user) {
       if (parts[0] !== "login") { if (location.hash && location.hash !== "#/") sessionStorage.setItem("aieval-next", location.hash); go("#/login"); if (parts[0] !== "login") return; }
       return viewLogin();
@@ -621,6 +797,7 @@ async function route() {
     if (parts[0] === "r") return await viewRun(parts[1]);
     if (parts[0] === "cmp") return await viewCompare(parts[1], parts[2]);
     if (parts[0] === "packs") return parts[1] ? await viewPack(decodeURIComponent(parts[1])) : await viewPacks();
+    if (parts[0] === "extract") return await viewExtract(parts[1]);
     if (parts[0] === "account") return await viewAccount();
     page(null, h("div", { class: "card empty" }, h("h2", {}, "Страница не найдена"), h("a", { class: "btn primary", href: "#/" }, "К проектам")));
   } catch (e) {

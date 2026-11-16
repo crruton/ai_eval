@@ -4,8 +4,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 import secrets
+import time
+import uuid
+from collections import Counter
+from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,6 +22,9 @@ from .config import Settings
 from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
 from .db import DB, dumps, loads, new_id, now
 from .generators import CATEGORIES
+from .jobs import Extractor, Janitor, file_text
+from .llm import DEFAULT_CLAUDE_MODEL, PROVIDERS, make_llm
+from .mailer import Mailer
 from .packs import Pack, PackError, PackRegistry, load_custom, merge_settings, parse_overlay
 from .runner import INSERT_RESULT, Runner, finalize, result_row
 from .scoring import compare, score_case
@@ -32,8 +40,14 @@ def err(status: int, msg: str, **extra):
     raise HTTPException(status, {"message": msg, **extra})
 
 
-def create_app(cfg: Settings | None = None) -> FastAPI:
+access_log = logging.getLogger("aieval.access")
+
+
+def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     cfg = cfg or Settings()
+    problems = cfg.production_problems()
+    if problems:
+        raise RuntimeError("Конфигурация не готова для ENV=production:\n  - " + "\n  - ".join(problems))
     db = DB(cfg.db_path)
     secret = cfg.secret_key
     if not secret:  # для локального запуска: ключ живёт рядом с базой
@@ -45,29 +59,75 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         secret = key_file.read_text().strip()
     box = SecretBox(secret)
     registry = PackRegistry(cfg.packs_dir)
-    runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers)
+    runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout)
+    extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
+    janitor = Janitor(db, cfg.guest_ttl_days)
+    mailer = Mailer(cfg)
     limiter = RateLimiter()
+    metrics: Counter = Counter()
+    started_at = time.time()
+    origin = urlparse(cfg.public_url).netloc if cfg.public_url else ""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        janitor.sweep()
         runner.start()
+        extractor.start()
+        janitor.start()
         yield
         runner.stop()
+        extractor.stop()
+        janitor.stop()
 
     app = FastAPI(title="AI Eval", version="1.0", lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
     app.state.db, app.state.runner, app.state.registry, app.state.cfg = db, runner, registry, cfg
+    app.state.mailer, app.state.janitor, app.state.extractor = mailer, janitor, extractor
 
     @app.exception_handler(HTTPException)
     async def http_error(_: Request, ex: HTTPException):
         detail = ex.detail if isinstance(ex.detail, dict) else {"message": str(ex.detail)}
         return JSONResponse(detail, status_code=ex.status_code)
 
+    def client_ip(request: Request) -> str:
+        if cfg.trust_proxy:  # за обратным прокси настоящий адрес клиента — первый в X-Forwarded-For
+            forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            if forwarded:
+                return forwarded
+        return request.client.host if request.client else "?"
+
     @app.middleware("http")
-    async def headers(request: Request, call_next):
-        resp = await call_next(request)
-        path = request.url.path
+    async def guard(request: Request, call_next):
+        path, method = request.url.path, request.method
+        rid = request.headers.get("x-request-id", "")[:64] or uuid.uuid4().hex[:16]
+        begun = time.perf_counter()
+
+        def reject(status: int, message: str):
+            return JSONResponse({"message": message}, status_code=status, headers={"X-Request-ID": rid})
+
+        resp = None
+        if path.startswith("/v1/"):
+            length = request.headers.get("content-length", "")
+            if length.isdigit() and int(length) > cfg.max_body_bytes:
+                resp = reject(413, f"Запрос больше {cfg.max_body_bytes // (1024 * 1024)} МБ")
+            # CSRF: запрос, меняющий данные по cookie, должен прийти с нашей же страницы
+            elif method not in ("GET", "HEAD", "OPTIONS") and request.cookies.get(COOKIE) \
+                    and not request.headers.get("authorization") and not request.headers.get("x-api-key"):
+                source = urlparse(request.headers.get("origin") or "").netloc
+                if source and source not in {request.headers.get("host", ""), origin}:
+                    resp = reject(403, "Запрос с постороннего сайта отклонён")
+            if resp is None and not limiter.allow("api:" + client_ip(request), 600, 60):
+                resp = reject(429, "Слишком много запросов. Подождите минуту")
+        if resp is None:
+            try:
+                resp = await call_next(request)
+            except Exception:  # noqa: BLE001 — клиент получает номер запроса, подробности — в журнале
+                logging.getLogger("aieval").exception("unhandled error, request %s", rid)
+                resp = reject(500, f"Внутренняя ошибка. Номер запроса для поддержки: {rid}")
+        resp.headers["X-Request-ID"] = rid
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if cfg.secure_cookie:
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if path.startswith("/embed/"):
             resp.headers["Content-Security-Policy"] = CSP_APP + "; frame-ancestors *"
         elif not path.startswith("/v1/"):
@@ -75,12 +135,15 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             resp.headers["X-Frame-Options"] = "DENY"
         if path.startswith("/v1/"):
             resp.headers.setdefault("Cache-Control", "no-store")
+        elapsed = (time.perf_counter() - begun) * 1000
+        metrics[f"requests_total|{resp.status_code // 100}xx"] += 1
+        metrics["request_ms_sum"] += elapsed
+        if path.startswith("/v1/") or resp.status_code >= 400:
+            access_log.info(json.dumps({"rid": rid, "method": method, "path": path, "status": resp.status_code,
+                                        "ms": round(elapsed, 1), "ip": client_ip(request)}))
         return resp
 
     # ------------------------------------------------------------------ auth
-    def client_ip(request: Request) -> str:
-        return request.client.host if request.client else "?"
-
     def current_user(request: Request):
         token = request.cookies.get(COOKIE)
         auth = request.headers.get("authorization", "")
@@ -104,12 +167,16 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         user = db.one("SELECT * FROM users WHERE id=?", user_id)
         if not user:
             err(401, "Требуется вход")
+        if (user["last_seen_at"] or 0) < now() - 3600:   # по этой отметке убираются брошенные гостевые аккаунты
+            db.x("UPDATE users SET last_seen_at=? WHERE id=?", now(), user_id)
         return user
 
     User = Depends(current_user)
 
     def user_view(u) -> dict:
         return {"id": u["id"], "email": u["email"], "is_guest": bool(u["is_guest"]),
+                "email_verified": bool(u["email_verified"]),
+                "must_verify": bool(cfg.require_verified_email and not u["is_guest"] and not u["email_verified"]),
                 "limits": {"runs_per_day": cfg.guest_runs_per_day if u["is_guest"] else cfg.user_runs_per_day,
                            "projects": cfg.guest_projects if u["is_guest"] else cfg.user_projects}}
 
@@ -137,11 +204,45 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def healthz():
         return {"ok": True, "packs": sorted(registry.builtin), "pack_errors": registry.errors}
 
+    @app.get("/readyz")
+    def readyz():
+        """Готовность принимать запросы: база отвечает, исполнители живы."""
+        try:
+            db.one("SELECT 1")
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"ok": False, "reason": "database"}, status_code=503)
+        alive = all(t.is_alive() for t in runner._threads) and extractor._thread.is_alive()
+        return JSONResponse({"ok": alive, "reason": None if alive else "workers"}, status_code=200 if alive else 503)
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def prometheus(request: Request):
+        if cfg.metrics_token:
+            if request.headers.get("authorization") != "Bearer " + cfg.metrics_token:
+                err(401, "Требуется токен метрик")
+        elif cfg.env == "production":
+            err(404, "Метрики выключены: задайте METRICS_TOKEN")
+        count = lambda sql: db.one(sql)["c"]  # noqa: E731
+        lines = ["# TYPE aieval_requests_total counter"]
+        lines += [f'aieval_requests_total{{class="{k.split("|")[1]}"}} {v}' for k, v in sorted(metrics.items()) if k.startswith("requests_total")]
+        lines += [
+            "# TYPE aieval_request_duration_ms_sum counter", f"aieval_request_duration_ms_sum {metrics['request_ms_sum']:.0f}",
+            "# TYPE aieval_uptime_seconds gauge", f"aieval_uptime_seconds {time.time() - started_at:.0f}",
+            "# TYPE aieval_users gauge", f'aieval_users{{kind="registered"}} {count("SELECT COUNT(*) c FROM users WHERE is_guest=0")}',
+            f'aieval_users{{kind="guest"}} {count("SELECT COUNT(*) c FROM users WHERE is_guest=1")}',
+            "# TYPE aieval_runs gauge"]
+        lines += [f'aieval_runs{{status="{r["status"]}"}} {r["c"]}' for r in db.q("SELECT status, COUNT(*) c FROM runs GROUP BY status")]
+        lines += ["# TYPE aieval_queue_depth gauge",
+                  f'aieval_queue_depth{{queue="runs"}} {count("SELECT COUNT(*) c FROM runs WHERE status=\'queued\'")}',
+                  f'aieval_queue_depth{{queue="extractions"}} {count("SELECT COUNT(*) c FROM extractions WHERE status=\'queued\'")}']
+        return "\n".join(lines) + "\n"
+
     @app.get("/v1/meta")
     def meta():
         return {"categories": [{"id": k, **v} for k, v in CATEGORIES.items()], "presets": PRESETS,
                 "kinds": KINDS, "allow_registration": cfg.allow_registration, "allow_guests": cfg.allow_guests,
-                "allow_private_targets": cfg.allow_private_targets, "public_url": cfg.public_url}
+                "allow_private_targets": cfg.allow_private_targets, "public_url": cfg.public_url,
+                "terms_url": cfg.terms_url, "privacy_url": cfg.privacy_url, "contact_email": cfg.contact_email,
+                "mail_enabled": mailer.enabled, "require_verified_email": cfg.require_verified_email}
 
     @app.post("/v1/auth/register")
     def register(request: Request, response: Response, body: dict = Body(...)):
@@ -152,7 +253,9 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         if db.one("SELECT 1 FROM users WHERE email=?", email):
             err(409, "Эта почта уже зарегистрирована — войдите")
         uid = new_id()
-        db.x("INSERT INTO users VALUES (?,?,?,0,?)", uid, email, hash_password(password), now())
+        db.x("INSERT INTO users (id, email, password_hash, is_guest, created_at) VALUES (?,?,?,0,?)",
+             uid, email, hash_password(password), now())
+        send_verification(uid, email)
         token = open_session(response, uid)
         return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", uid)), "token": token}
 
@@ -173,7 +276,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             err(403, "Гостевой режим отключён")
         throttle(request, "guest", 20, 3600)
         uid = new_id()
-        db.x("INSERT INTO users VALUES (?,?,?,1,?)", uid, None, None, now())
+        db.x("INSERT INTO users (id, email, password_hash, is_guest, created_at) VALUES (?,?,?,1,?)", uid, None, None, now())
         token = open_session(response, uid)
         return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", uid)), "token": token}
 
@@ -188,6 +291,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         if db.one("SELECT 1 FROM users WHERE email=?", email):
             err(409, "Эта почта уже зарегистрирована")
         db.x("UPDATE users SET email=?, password_hash=?, is_guest=0 WHERE id=?", email, hash_password(password), user["id"])
+        send_verification(user["id"], email)
         return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", user["id"]))}
 
     @app.post("/v1/auth/logout")
@@ -201,6 +305,101 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     @app.get("/v1/auth/me")
     def me(user=User):
         return user_view(user)
+
+    # Письма: подтверждение адреса и сброс пароля. В базе лежит только хеш одноразового токена.
+    def email_token(user_id: str, purpose: str, ttl: int) -> str:
+        token = new_token()
+        db.x("DELETE FROM email_tokens WHERE user_id=? AND purpose=?", user_id, purpose)
+        db.x("INSERT INTO email_tokens VALUES (?,?,?,?)", token_hash(token), user_id, purpose, now() + ttl)
+        return token
+
+    def take_token(token: str, purpose: str):
+        row = db.one("SELECT * FROM email_tokens WHERE token_hash=? AND purpose=?", token_hash(str(token or "")), purpose)
+        if not row or row["expires_at"] < now():
+            err(400, "Ссылка недействительна или устарела — запросите новую")
+        db.x("DELETE FROM email_tokens WHERE token_hash=?", row["token_hash"])
+        return row["user_id"]
+
+    def site() -> str:
+        return cfg.public_url or "http://localhost:8080"
+
+    def send_verification(user_id: str, email: str) -> None:
+        if not mailer.enabled and not cfg.require_verified_email:
+            return
+        link = f"{site()}/app#/verify/{email_token(user_id, 'verify', 3 * 86400)}"
+        mailer.send(email, "AI Eval: подтвердите почту / confirm your email",
+                    f"Подтвердите адрес, чтобы пользоваться AI Eval:\n{link}\n\nConfirm your email to use AI Eval:\n{link}\n\n"
+                    "Если вы не регистрировались — просто проигнорируйте письмо. / If this was not you, ignore this email.")
+
+    @app.post("/v1/auth/verify")
+    def verify_email(body: dict = Body(...)):
+        db.x("UPDATE users SET email_verified=1 WHERE id=?", take_token(body.get("token"), "verify"))
+        return {"ok": True}
+
+    @app.post("/v1/auth/verify/resend")
+    def resend_verification(request: Request, user=User):
+        throttle(request, f"mail:{user['id']}", 3, 3600)
+        if user["is_guest"] or user["email_verified"]:
+            err(409, "Почта уже подтверждена")
+        send_verification(user["id"], user["email"])
+        return {"ok": True, "sent": mailer.enabled}
+
+    @app.post("/v1/auth/password/forgot")
+    def forgot_password(request: Request, body: dict = Body(...)):
+        """Ответ одинаков, есть такой адрес или нет: по нему нельзя узнать, кто зарегистрирован."""
+        throttle(request, "forgot", 5, 3600)
+        user = db.one("SELECT * FROM users WHERE email=?", str(body.get("email") or "").strip().lower())
+        if user:
+            link = f"{site()}/app#/reset/{email_token(user['id'], 'reset', 3600)}"
+            mailer.send(user["email"], "AI Eval: сброс пароля / password reset",
+                        f"Чтобы задать новый пароль, откройте ссылку (действует час):\n{link}\n\n"
+                        f"To set a new password, open the link (valid for one hour):\n{link}\n\n"
+                        "Если вы не запрашивали сброс — ничего делать не нужно. / If you did not ask for this, ignore this email.")
+        return {"ok": True, "mail_enabled": mailer.enabled}
+
+    @app.post("/v1/auth/password/reset")
+    def reset_password(body: dict = Body(...)):
+        password = str(body.get("password") or "")
+        if len(password) < 8 or len(password) > 200:
+            err(422, "Пароль должен быть не короче 8 символов")
+        user_id = take_token(body.get("token"), "reset")
+        # получив письмо, человек доказал владение адресом; старые сессии закрываются
+        db.x("UPDATE users SET password_hash=?, email_verified=1 WHERE id=?", hash_password(password), user_id)
+        db.x("DELETE FROM sessions WHERE user_id=?", user_id)
+        return {"ok": True}
+
+    @app.post("/v1/auth/password/change")
+    def change_password(request: Request, response: Response, body: dict = Body(...), user=User):
+        throttle(request, f"pw:{user['id']}", 10)
+        if user["is_guest"] or not verify_password(str(body.get("current") or ""), user["password_hash"]):
+            err(403, "Текущий пароль неверен")
+        password = str(body.get("password") or "")
+        if len(password) < 8 or len(password) > 200:
+            err(422, "Пароль должен быть не короче 8 символов")
+        db.x("UPDATE users SET password_hash=? WHERE id=?", hash_password(password), user["id"])
+        db.x("DELETE FROM sessions WHERE user_id=?", user["id"])
+        open_session(response, user["id"])
+        return {"ok": True}
+
+    @app.post("/v1/auth/logout-all")
+    def logout_all(response: Response, user=User):
+        db.x("DELETE FROM sessions WHERE user_id=?", user["id"])
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.delete("/v1/auth/me")
+    def delete_account(response: Response, body: dict = Body(default={}), user=User):
+        """Удаляет аккаунт со всеми проектами, прогонами, пакетами и ключами. Необратимо."""
+        if not user["is_guest"] and not verify_password(str(body.get("password") or ""), user["password_hash"]):
+            err(403, "Пароль неверен")
+        db.x("DELETE FROM users WHERE id=?", user["id"])
+        db.x("DELETE FROM runs WHERE user_id=?", user["id"])
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    def require_verified(user, what: str):
+        if cfg.require_verified_email and not user["is_guest"] and not user["email_verified"]:
+            err(403, f"Подтвердите почту, чтобы {what}")
 
     @app.get("/v1/api-keys")
     def list_keys(user=User):
@@ -281,6 +480,95 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             err(409, "Пакет используется в проекте — сначала удалите проект")
         if not db.x("DELETE FROM custom_packs WHERE user_id=? AND pack_id=?", user["id"], pack_id):
             err(404, "Собственный пакет не найден")
+        return {"ok": True}
+
+    # ----------------------------------------------------------- extractions
+    def server_llm_for(user) -> bool:
+        return bool(cfg.extract_provider) and (not user["is_guest"] or cfg.allow_guest_server_llm)
+
+    def extraction_view(e, full: bool = False) -> dict:
+        out = {"id": e["id"], "name": e["name"], "status": e["status"], "done": e["done"], "total": e["total"],
+               "error": e["error"], "stats": loads(e["stats"]), "created_at": e["created_at"], "finished_at": e["finished_at"],
+               "params": {k: v for k, v in loads(e["params"], {}).items() if k in ("mode", "provider", "model")}}
+        if full:
+            out["source"] = e["result"]
+        return out
+
+    def get_extraction(user, eid: str):
+        e = db.one("SELECT * FROM extractions WHERE id=? AND user_id=?", eid, user["id"])
+        if not e:
+            err(404, "Задача извлечения не найдена")
+        return e
+
+    @app.get("/v1/extractions/options")
+    def extraction_options(user=User):
+        return {"server_llm": server_llm_for(user), "server_provider": cfg.extract_provider if server_llm_for(user) else "",
+                "server_model": (cfg.extract_model or (DEFAULT_CLAUDE_MODEL if cfg.extract_provider == "anthropic" else "")) if server_llm_for(user) else "",
+                "providers": PROVIDERS, "default_claude_model": DEFAULT_CLAUDE_MODEL, "max_chars": cfg.max_extract_chars,
+                "per_day": cfg.guest_extractions_per_day if user["is_guest"] else cfg.user_extractions_per_day}
+
+    @app.get("/v1/extractions")
+    def list_extractions(user=User):
+        return [extraction_view(e) for e in db.q("SELECT * FROM extractions WHERE user_id=? ORDER BY created_at DESC LIMIT 50", user["id"])]
+
+    @app.post("/v1/extractions", status_code=202)
+    def create_extraction(body: dict = Body(...), user=User):
+        """Собрать доменный пакет из документов пользователя."""
+        limit = cfg.guest_extractions_per_day if user["is_guest"] else cfg.user_extractions_per_day
+        if db.one("SELECT COUNT(*) c FROM extractions WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"] >= limit:
+            err(429, f"Дневной лимит извлечений исчерпан ({limit})")
+        documents = []
+        for i, d in enumerate(body.get("documents") or []):
+            if not isinstance(d, dict):
+                continue
+            name = str(d.get("name") or f"документ {i + 1}")[:200]
+            try:
+                text = file_text(name, d["data"]) if d.get("data") else str(d.get("text") or "")
+            except Exception:  # noqa: BLE001 — битый PDF или DOCX не должен ронять запрос
+                err(422, f"Не удалось прочитать файл «{name}». Поддерживаются PDF, DOCX и текстовые файлы")
+            if text.strip():
+                documents.append({"name": name, "text": text})
+        size = sum(len(d["text"]) for d in documents)
+        if not documents:
+            err(422, "Добавьте хотя бы один документ с текстом")
+        if size > cfg.max_extract_chars:
+            err(413, f"Документы слишком большие: {size} символов при лимите {cfg.max_extract_chars}")
+        mode = "llm" if body.get("mode") == "llm" else "rules"
+        params, secret = {"mode": mode}, None
+        if mode == "llm":
+            require_verified(user, "использовать модель")
+            own = body.get("llm") or {}
+            if own.get("provider"):
+                if own["provider"] not in PROVIDERS:
+                    err(422, "Неизвестный провайдер модели")
+                if own["provider"] == "anthropic" and not own.get("api_key"):
+                    err(422, "Нужен ключ Anthropic API")
+                if own["provider"] == "openai_compatible" and not (own.get("base_url") and own.get("model")):
+                    err(422, "Укажите адрес сервера модели и название модели")
+                params.update({"provider": own["provider"], "model": str(own.get("model") or "")[:100],
+                               "base_url": str(own.get("base_url") or "")[:500]})
+                secret = box.seal(str(own["api_key"])) if own.get("api_key") else None
+            elif server_llm_for(user):
+                params.update({"provider": cfg.extract_provider, "model": cfg.extract_model, "base_url": cfg.extract_base_url})
+                secret = box.seal(cfg.extract_api_key) if cfg.extract_api_key else None
+            else:
+                err(422, "На сервере не настроена модель — укажите свой ключ или выберите режим без модели")
+        name = str(body.get("name") or "").strip()[:120] or documents[0]["name"]
+        eid = new_id()
+        params["pack_id"] = "docs-" + eid[:10]
+        db.x("INSERT INTO extractions (id, user_id, name, status, params, secret, input, created_at) VALUES (?,?,?,?,?,?,?,?)",
+             eid, user["id"], name, "queued", dumps(params), secret, dumps(documents), now())
+        extractor.notify()
+        return extraction_view(db.one("SELECT * FROM extractions WHERE id=?", eid))
+
+    @app.get("/v1/extractions/{eid}")
+    def read_extraction(eid: str, user=User):
+        return extraction_view(get_extraction(user, eid), full=True)
+
+    @app.delete("/v1/extractions/{eid}")
+    def delete_extraction(eid: str, user=User):
+        get_extraction(user, eid)
+        db.x("DELETE FROM extractions WHERE id=?", eid)
         return {"ok": True}
 
     # -------------------------------------------------------------- projects
@@ -466,6 +754,8 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     @app.post("/v1/projects/{pid}/targets", status_code=201)
     def create_target(pid: str, body: dict = Body(...), user=User):
         get_project(user, pid)
+        if body.get("kind") == "http":
+            require_verified(user, "подключать внешний RAG")
         if db.one("SELECT COUNT(*) c FROM targets WHERE project_id=?", pid)["c"] >= 20:
             err(409, "Достигнут лимит подключений в проекте (20)")
         kind = str(body.get("kind") or "")

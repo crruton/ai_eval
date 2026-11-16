@@ -34,8 +34,8 @@ def finalize(db: DB, run_id: str, suite: dict, status: str = "done", error: str 
 
 
 class Runner:
-    def __init__(self, db: DB, box: SecretBox, allow_private: bool, max_bytes: int, workers: int = 2):
-        self.db, self.box = db, box
+    def __init__(self, db: DB, box: SecretBox, allow_private: bool, max_bytes: int, workers: int = 2, timeout: int = 3600):
+        self.db, self.box, self.timeout = db, box, timeout
         self.allow_private, self.max_bytes = allow_private, max_bytes
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -71,12 +71,11 @@ class Runner:
                           f"Внутренняя ошибка: {type(ex).__name__}", now(), run_id)
 
     def _take(self) -> str | None:
-        with self._claim:
-            row = self.db.one("SELECT id FROM runs WHERE status='queued' ORDER BY created_at LIMIT 1")
-            if row is None:
-                return None
-            self.db.x("UPDATE runs SET status='running', started_at=? WHERE id=?", now(), row["id"])
-            return row["id"]
+        # Один UPDATE … RETURNING: прогон не достанется двум исполнителям, даже в разных процессах
+        rows = self.db.returning(
+            "UPDATE runs SET status='running', started_at=? WHERE id=(SELECT id FROM runs WHERE status='queued' "
+            "ORDER BY created_at LIMIT 1) AND status='queued' RETURNING id", now())
+        return rows[0]["id"] if rows else None
 
     def _cancelled(self, run_id: str) -> bool:
         row = self.db.one("SELECT status FROM runs WHERE id=?", run_id)
@@ -96,7 +95,7 @@ class Runner:
             return
         docs = {d["id"]: d["text"] for d in suite["documents"]}
         cases = suite["cases"]
-        done = 0
+        done, started, timed_out = 0, now(), False
         try:
             with ThreadPoolExecutor(max_workers=conn.concurrency) as pool:
                 for case, reply in zip(cases, pool.map(conn.ask, cases)):
@@ -105,7 +104,8 @@ class Runner:
                     self.db.x(INSERT_RESULT, *result_row(run_id, case, reply, score))
                     done += 1
                     self.db.x("UPDATE runs SET done=? WHERE id=? AND status='running'", done, run_id)
-                    if done % 5 == 0 and self._cancelled(run_id):
+                    timed_out = now() - started > self.timeout
+                    if timed_out or (done % 5 == 0 and self._cancelled(run_id)):
                         pool.shutdown(wait=False, cancel_futures=True)
                         break
         finally:
@@ -113,6 +113,10 @@ class Runner:
         if self._cancelled(run_id):
             if self.db.one("SELECT id FROM runs WHERE id=?", run_id):
                 finalize(self.db, run_id, suite, status="cancelled")
+            return
+        if timed_out:
+            finalize(self.db, run_id, suite, status="failed",
+                     error=f"Прогон остановлен: превышено время выполнения ({self.timeout // 60} мин). Оценено {done} из {len(cases)} кейсов.")
             return
         errors = self.db.one("SELECT COUNT(*) c FROM results WHERE run_id=? AND error IS NOT NULL", run_id)["c"]
         if cases and errors == len(cases):

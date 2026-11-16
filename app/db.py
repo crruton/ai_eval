@@ -48,6 +48,26 @@ CREATE TABLE IF NOT EXISTS results (
 """
 
 
+# Миграции применяются по порядку и один раз; номер версии хранится в PRAGMA user_version.
+# Новая миграция — новый элемент в конце списка. Существующие не редактируются.
+MIGRATIONS = [
+    """
+    ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN last_seen_at REAL;
+    CREATE TABLE IF NOT EXISTS email_tokens (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL, expires_at REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS extractions (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, status TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}', secret TEXT,
+      input TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+      result TEXT, stats TEXT, error TEXT, created_at REAL NOT NULL, finished_at REAL);
+    CREATE INDEX IF NOT EXISTS extractions_by_status ON extractions(status, created_at);
+    CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires_at);
+    """,
+]
+
+
 class DB:
     def __init__(self, path: Path | str):
         self.path = str(path)
@@ -57,6 +77,9 @@ class DB:
         self._lock = threading.Lock()  # SQLite пишет по одному: сериализуем записи сами
         with self._lock:
             self.conn.executescript(SCHEMA)
+            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+            for number, script in enumerate(MIGRATIONS[version:], version + 1):
+                self.conn.executescript(f"BEGIN;{script};PRAGMA user_version={number};COMMIT;")
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -78,6 +101,19 @@ class DB:
     def x(self, sql: str, *args) -> int:
         with self._lock:
             return self.conn.execute(sql, args).rowcount
+
+    def returning(self, sql: str, *args) -> list[sqlite3.Row]:
+        """Запись с RETURNING: атомарно меняет строку и отдаёт её — так задачи берутся из очереди."""
+        with self._lock:
+            return self.conn.execute(sql, args).fetchall()
+
+    def backup(self, target: Path | str) -> None:
+        """Согласованная копия базы без остановки сервиса."""
+        dest = sqlite3.connect(str(target))
+        try:
+            self.conn.backup(dest)
+        finally:
+            dest.close()
 
     def many(self, sql: str, rows: list[tuple]) -> None:
         with self._lock:

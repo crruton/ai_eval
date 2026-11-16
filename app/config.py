@@ -36,6 +36,47 @@ class Settings:
         self.max_response_bytes = int(env("MAX_RESPONSE_BYTES", str(512 * 1024)))
         self.run_workers = int(env("RUN_WORKERS", "2"))
         self.public_url = env("PUBLIC_URL", "").rstrip("/")
+        self.env = env("ENV", "development").lower()            # production включает строгие проверки
+        self.trust_proxy = _bool("TRUST_PROXY", False)          # брать IP клиента из X-Forwarded-For
+        self.max_body_bytes = int(env("MAX_BODY_BYTES", str(12 * 1024 * 1024)))
+        self.metrics_token = env("METRICS_TOKEN", "")
+        self.run_timeout = int(env("RUN_TIMEOUT_SECONDS", "3600"))
+        self.guest_ttl_days = int(env("GUEST_TTL_DAYS", "14"))
+        self.terms_url = env("TERMS_URL", "")
+        self.privacy_url = env("PRIVACY_URL", "")
+        self.contact_email = env("CONTACT_EMAIL", "")
+        # Почта: подтверждение адреса и сброс пароля. Без SMTP письма не отправляются.
+        self.smtp_host = env("SMTP_HOST", "")
+        self.smtp_port = int(env("SMTP_PORT", "587"))
+        self.smtp_user = env("SMTP_USER", "")
+        self.smtp_password = env("SMTP_PASSWORD", "")
+        self.smtp_from = env("SMTP_FROM", "")
+        self.smtp_tls = env("SMTP_TLS", "starttls").lower()     # starttls | ssl | none
+        self.require_verified_email = _bool("REQUIRE_VERIFIED_EMAIL", False)
+        # Модель для извлечения графа из документов. Если не задана, пользователь даёт свой ключ.
+        self.extract_provider = env("EXTRACT_PROVIDER", "anthropic" if env("ANTHROPIC_API_KEY") else "")
+        self.extract_api_key = env("EXTRACT_API_KEY", "") or env("ANTHROPIC_API_KEY", "")
+        self.extract_model = env("EXTRACT_MODEL", "")
+        self.extract_base_url = env("EXTRACT_BASE_URL", "")
+        self.max_extract_chars = int(env("MAX_EXTRACT_CHARS", "400000"))
+        self.user_extractions_per_day = int(env("USER_EXTRACTIONS_PER_DAY", "20"))
+        self.guest_extractions_per_day = int(env("GUEST_EXTRACTIONS_PER_DAY", "3"))
+        self.allow_guest_server_llm = _bool("ALLOW_GUEST_SERVER_LLM", False)
+
+    def production_problems(self) -> list[str]:
+        """Что мешает считать конфигурацию боевой. Пустой список — можно запускать."""
+        if self.env != "production":
+            return []
+        problems = []
+        if len(self.secret_key) < 32:
+            problems.append("SECRET_KEY: задайте случайную строку не короче 32 символов")
+        if not self.public_url.startswith("https://"):
+            problems.append("PUBLIC_URL: нужен внешний адрес сервиса, начинающийся с https://")
+        if not self.secure_cookie:
+            problems.append("SECURE_COOKIE: должно быть true (cookie сессии только по HTTPS)")
+        if self.allow_private_targets:
+            problems.append("ALLOW_PRIVATE_TARGETS: в публичном сервисе должно быть false (защита от SSRF)")
+        return problems
 
 
 settings = Settings()

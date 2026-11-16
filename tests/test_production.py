@@ -1,0 +1,214 @@
+import base64
+import io
+import re
+import sqlite3
+import time
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import create_app
+from app.config import Settings
+from app.db import DB, SCHEMA
+from tests.test_api import project, register, target, wait
+from tests.test_extract import DOCS, LLM_DOCS, FakeLLM
+
+
+def wait_extraction(client, eid, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        e = client.get(f"/v1/extractions/{eid}").json()
+        if e["status"] in ("done", "failed"):
+            return e
+        time.sleep(0.05)
+    raise AssertionError("извлечение не завершилось")
+
+
+def docx(text: str) -> str:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", "<w:document><w:body>" + "".join(
+            f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in text.strip().splitlines() if line.strip()) + "</w:body></w:document>")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def test_documents_to_pack_to_report_without_a_model(client):
+    """Главный сценарий: свои документы → граф → пакет → прогон."""
+    register(client)
+    opts = client.get("/v1/extractions/options").json()
+    assert opts["server_llm"] is False and "anthropic" in opts["providers"]
+    job = client.post("/v1/extractions", json={"name": "Завод", "mode": "rules", "documents": [
+        {"name": "plant.docx", "data": docx(DOCS[0]["text"])}]})
+    assert job.status_code == 202, job.text
+    done = wait_extraction(client, job.json()["id"])
+    assert done["status"] == "done" and done["stats"]["relations"] == 4 and done["stats"]["cases"] >= 3
+    assert done["source"].startswith("id: docs-")
+    raw = client.app.state.db.one("SELECT input, secret FROM extractions WHERE id=?", done["id"])
+    assert raw["input"] == "[]" and raw["secret"] is None      # документы после сборки не хранятся
+
+    meta = client.post("/v1/packs", json={"source": done["source"]}).json()
+    assert meta["cases"] == done["stats"]["cases"] and not meta["builtin"]
+    pid = project(client, meta["id"])["id"]
+    run = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "demo_graph")["id"]}).json()["id"])
+    assert run["summary"]["graph_score"] == 100.0
+
+
+def test_extraction_with_a_model_and_its_failures(tmp_path, monkeypatch):
+    from app.llm import LLMError
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SECRET_KEY", "k")
+    seen = {}
+
+    def factory(cfg, allow_private):
+        seen["cfg"] = cfg
+        if cfg.api_key == "bad":
+            raise LLMError("Ключ Anthropic API не принят — проверьте ключ")
+        return type("L", (FakeLLM,), {"close": lambda self: None})()
+
+    with TestClient(create_app(Settings(), llm_factory=factory)) as c:
+        register(c)
+        no_key = c.post("/v1/extractions", json={"mode": "llm", "documents": LLM_DOCS})
+        assert no_key.status_code == 422 and "свой ключ" in no_key.json()["message"]
+        body = {"name": "Стройка", "mode": "llm", "documents": LLM_DOCS, "llm": {"provider": "anthropic", "api_key": "sk-user"}}
+        job = c.post("/v1/extractions", json=body).json()
+        assert "sk-user" not in c.app.state.db.one("SELECT secret FROM extractions WHERE id=?", job["id"])["secret"]
+        done = wait_extraction(c, job["id"])
+        assert done["status"] == "done" and done["stats"]["mode"] == "llm" and seen["cfg"].api_key == "sk-user"
+        assert set(done["stats"]["categories"]) >= {"aggregation", "temporal", "multi_hop"}
+        assert "sk-user" not in str(c.get("/v1/extractions").json())
+        body["llm"]["api_key"] = "bad"
+        failed = wait_extraction(c, c.post("/v1/extractions", json=body).json()["id"])
+        assert failed["status"] == "failed" and "не принят" in failed["error"]
+        assert c.post("/v1/extractions", json={"mode": "rules", "documents": [{"text": ""}]}).status_code == 422
+        assert c.post("/v1/extractions", json={"mode": "rules", "documents": [{"name": "x.pdf", "data": "!!!"}]}).status_code == 422
+
+
+def link_token(mailer, kind):
+    return re.search(rf"#/{kind}/(\S+)", mailer.outbox[-1]["body"]).group(1)
+
+
+def test_password_reset_and_email_verification(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SECRET_KEY", "k")
+    monkeypatch.setenv("REQUIRE_VERIFIED_EMAIL", "true")
+    with TestClient(create_app(Settings())) as c:
+        mailer = c.app.state.mailer
+        user = register(c)["user"]
+        assert user["must_verify"] and mailer.outbox[-1]["to"] == "eng@example.com"
+        pid = project(c)["id"]
+        blocked = c.post(f"/v1/projects/{pid}/targets", json={"kind": "http", "config": {"url": "https://x.test"}})
+        assert blocked.status_code == 403 and "Подтвердите почту" in blocked.json()["message"]
+        assert c.post("/v1/auth/verify", json={"token": "nope"}).status_code == 400
+        token = link_token(mailer, "verify")
+        assert c.post("/v1/auth/verify", json={"token": token}).status_code == 200
+        assert c.post("/v1/auth/verify", json={"token": token}).status_code == 400       # одноразовая
+        assert not c.get("/v1/auth/me").json()["must_verify"]
+
+        known = c.post("/v1/auth/password/forgot", json={"email": "eng@example.com"})
+        sent = len(mailer.outbox)
+        unknown = c.post("/v1/auth/password/forgot", json={"email": "ghost@example.com"})
+        assert known.json() == unknown.json() and len(mailer.outbox) == sent           # одинаковый ответ, письмо не ушло
+        token = link_token(mailer, "reset")
+        assert c.post("/v1/auth/password/reset", json={"token": token, "password": "short"}).status_code == 422
+        assert c.post("/v1/auth/password/reset", json={"token": token, "password": "new-password-1"}).status_code == 200
+        assert c.get("/v1/auth/me").status_code == 401                                    # старые сессии закрыты
+        assert c.post("/v1/auth/login", json={"email": "eng@example.com", "password": "password123"}).status_code == 401
+        assert c.post("/v1/auth/login", json={"email": "eng@example.com", "password": "new-password-1"}).status_code == 200
+
+
+def test_change_password_and_delete_account(client):
+    register(client)
+    pid = project(client)["id"]
+    rid = client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid)["id"]}).json()["id"]
+    wait(client, rid)
+    assert client.post("/v1/auth/password/change", json={"current": "wrong", "password": "another-pass-1"}).status_code == 403
+    assert client.post("/v1/auth/password/change", json={"current": "password123", "password": "another-pass-1"}).status_code == 200
+    assert client.get("/v1/auth/me").status_code == 200
+    assert client.request("DELETE", "/v1/auth/me", json={"password": "password123"}).status_code == 403
+    assert client.request("DELETE", "/v1/auth/me", json={"password": "another-pass-1"}).status_code == 200
+    db = client.app.state.db
+    for table in ("users", "projects", "targets", "runs", "results", "sessions"):
+        assert db.one(f"SELECT COUNT(*) c FROM {table}")["c"] == 0, table
+
+
+def test_csrf_request_id_and_body_limit(client):
+    register(client)
+    evil = client.post("/v1/projects", json={"pack_id": "core"}, headers={"Origin": "https://evil.example"})
+    assert evil.status_code == 403 and evil.headers["X-Request-ID"]
+    assert client.post("/v1/projects", json={"pack_id": "core"}, headers={"Origin": "http://testserver"}).status_code == 201
+    key = client.post("/v1/api-keys", json={"name": "ci"}).json()["key"]
+    client.cookies.clear()                      # ключ API — не cookie, CSRF к нему неприменим
+    assert client.post("/v1/projects", json={"pack_id": "core"},
+                       headers={"Origin": "https://ci.example", "Authorization": f"Bearer {key}"}).status_code == 201
+    client.app.state.cfg.max_body_bytes = 100
+    big = client.post("/v1/packs", json={"source": "x" * 500}, headers={"Authorization": f"Bearer {key}"})
+    assert big.status_code == 413
+    assert client.get("/healthz", headers={"X-Request-ID": "abc-123"}).headers["X-Request-ID"] == "abc-123"
+
+
+def test_readiness_and_metrics(client):
+    assert client.get("/readyz").json() == {"ok": True, "reason": None}
+    client.post("/v1/auth/guest")
+    text = client.get("/metrics").text
+    assert 'aieval_users{kind="guest"} 1' in text and "aieval_requests_total" in text and 'aieval_queue_depth{queue="runs"} 0' in text
+    client.app.state.cfg.metrics_token = "m-secret"
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers={"Authorization": "Bearer m-secret"}).status_code == 200
+
+
+def test_production_config_is_checked_at_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("SECRET_KEY", "short")
+    with pytest.raises(RuntimeError) as ex:
+        create_app(Settings())
+    for name in ("SECRET_KEY", "PUBLIC_URL", "SECURE_COOKIE"):
+        assert name in str(ex.value)
+    monkeypatch.setenv("SECRET_KEY", "x" * 40)
+    monkeypatch.setenv("PUBLIC_URL", "https://aieval.example.com")
+    monkeypatch.setenv("SECURE_COOKIE", "true")
+    with TestClient(create_app(Settings()), base_url="https://aieval.example.com") as c:
+        r = c.get("/healthz")
+        assert r.headers["Strict-Transport-Security"].startswith("max-age=")
+        assert c.get("/metrics").status_code == 404        # без токена метрики в бою закрыты
+
+
+def test_janitor_removes_abandoned_guests_and_expired_sessions(client):
+    client.post("/v1/auth/guest")
+    project(client)
+    db, janitor = client.app.state.db, client.app.state.janitor
+    assert janitor.sweep()["guests"] == 0
+    db.x("UPDATE users SET created_at=0, last_seen_at=0")
+    db.x("UPDATE sessions SET expires_at=1")
+    swept = janitor.sweep()
+    assert swept["guests"] == 1 and swept["sessions"] == 1
+    assert db.one("SELECT COUNT(*) c FROM projects")["c"] == 0
+
+
+def test_existing_database_is_migrated_in_place(tmp_path):
+    """База первой версии (без новых колонок и таблиц) открывается новой версией без потери данных."""
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA)
+    old.execute("INSERT INTO users VALUES ('u1', 'a@b.co', 'hash', 0, 1.0)")
+    old.commit()
+    old.close()
+    db = DB(path)
+    user = db.one("SELECT * FROM users WHERE id='u1'")
+    assert user["email"] == "a@b.co" and user["email_verified"] == 0 and user["last_seen_at"] is None
+    assert db.one("SELECT COUNT(*) c FROM extractions")["c"] == 0
+    version = db.one("PRAGMA user_version")[0]
+    assert version >= 1 and DB(path).one("PRAGMA user_version")[0] == version      # повторный запуск ничего не ломает
+    db.backup(tmp_path / "copy.db")
+    assert sqlite3.connect(tmp_path / "copy.db").execute("SELECT email FROM users").fetchone()[0] == "a@b.co"
+
+
+def test_run_times_out_instead_of_hanging(client, mock_rag):
+    register(client)
+    pid = project(client)["id"]
+    client.app.state.runner.timeout = -1
+    cfg = {"url": mock_rag["url"], "headers": {"Authorization": "Bearer rag-secret"},
+           "body": '{"messages": [{"role": "user", "content": "{{question}}"}]}', "answer_path": "choices.0.message.content"}
+    run = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "http", config=cfg)["id"]}).json()["id"])
+    assert run["status"] == "failed" and "превышено время" in run["error"] and run["summary"]["total"] < 18
