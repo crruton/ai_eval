@@ -4,11 +4,16 @@ AI Eval tests your RAG with questions that similarity search alone cannot answer
 
 ## Quick start
 
-1. On the home page click **“Try without signing up”**. The service creates a project on the Core pack and runs the built-in naive RAG.
-2. Open the report: the graph score is at the top, followed by the capabilities your RAG gets wrong and what to do about them.
-3. Click any failed case to see the answer, the missed facts and the reasoning subgraph.
+A first look takes 10–15 minutes.
 
-To keep your work, sign up under “Account & API” — a guest's projects are preserved.
+1. **See an example.** On the home page click **“Try without signing up”**: the service creates a project on the Core pack and runs the built-in naive RAG — a baseline to compare against.
+2. **Read the report** top to bottom: graph score (0–100) → Pass Rate with its confidence interval → which capabilities your RAG is weak at → the failure profile with advice.
+3. **Look at a mistake.** In the case results pick the “Failed” filter and click a question: the RAG's answer, missed and forbidden facts, the gold answer and the reasoning subgraph.
+4. **Save your work.** Click **“Guest · save your work”**, enter an email and password and click **“Finish sign-up”** — a guest's projects are kept.
+5. **Connect your RAG.** “Projects” → **“+ New project”**: pick a domain, you may click **“Skip →”** on the settings step, then **download the pack's corpus** and load it into your RAG, enter your RAG's address, click **“Test connection”** and **“Save connection”**.
+6. **Start a run** and compare: fix your RAG → **“Run again”** → compare runs. **“Share”** gives a link to the report that works without an account.
+
+Details are in the next section. An illustrated version of these steps (in Russian) is `docs/07-first-steps.md` in the repository.
 
 ## Connecting your RAG
 

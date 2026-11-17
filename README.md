@@ -21,6 +21,7 @@ RAG ошибается и что с этим делать.
 | [docs/04-backlog.md](docs/04-backlog.md) | Бэклог со статусами и следующими шагами |
 | [docs/05-production.md](docs/05-production.md) | Эксплуатация: запуск, копии, обновление, наблюдение, защита |
 | [docs/06-user-guide.md](docs/06-user-guide.md) | Справка для пользователей (открывается в приложении по `/help`) |
+| [docs/07-first-steps.md](docs/07-first-steps.md) | Первые шаги: пошаговая инструкция со скриншотами для нового пользователя |
 | [docs/adr/](docs/adr/README.md) | Архитектурные решения: что выбрано и почему |
 | [CHANGELOG.md](CHANGELOG.md) | История изменений |
 
