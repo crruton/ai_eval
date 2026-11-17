@@ -14,6 +14,9 @@ RUN useradd --system --uid 10001 aieval && mkdir /data && chown aieval /data
 ENV DATA_DIR=/data
 VOLUME /data
 EXPOSE 8080
+# Меньше арен распределителя памяти glibc: без этого память процессов под нагрузкой с судьёй
+# росла без плато (docs/05-production.md, «Длительный прогон»)
+ENV MALLOC_ARENA_MAX=2
 USER aieval
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
