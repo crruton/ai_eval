@@ -1,5 +1,7 @@
 import json
+import os
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -11,6 +13,40 @@ from app.config import Settings
 from app.packs import PackRegistry
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+# Тот же набор тестов гоняется и на PostgreSQL: TEST_DATABASE_URL=postgresql://user:pass@host:5432/postgres pytest
+PG_ADMIN_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "sqlite_only: проверяет устройство файла SQLite; на PostgreSQL пропускается")
+    config.addinivalue_line("markers", "postgres_only: проверяет поведение на PostgreSQL")
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if PG_ADMIN_URL and "sqlite_only" in item.keywords:
+            item.add_marker(pytest.mark.skip(reason="SQLite-специфичный тест"))
+        if not PG_ADMIN_URL and "postgres_only" in item.keywords:
+            item.add_marker(pytest.mark.skip(reason="нужен TEST_DATABASE_URL"))
+
+
+@pytest.fixture(autouse=True)
+def postgres_database(monkeypatch):
+    """В режиме PostgreSQL каждый тест получает свою пустую базу, после теста она удаляется."""
+    if not PG_ADMIN_URL:
+        yield None
+        return
+    import psycopg
+    name = "t_" + uuid.uuid4().hex[:12]
+    with psycopg.connect(PG_ADMIN_URL, autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    url = PG_ADMIN_URL.rsplit("/", 1)[0] + "/" + name
+    monkeypatch.setenv("DATABASE_URL", url)
+    yield url
+    with psycopg.connect(PG_ADMIN_URL, autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 @pytest.fixture(scope="session")

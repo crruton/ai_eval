@@ -319,3 +319,31 @@ def test_corpus_is_pushed_to_the_rag(client, mock_rag):
     assert client.post(f"/v1/targets/{target(client, pid)['id']}/ingest").status_code == 422
     bad = client.post(f"/v1/projects/{pid}/targets", json={"kind": "http", "config": {**cfg, "ingest_url": "ftp://x"}})
     assert bad.status_code == 422
+
+
+def test_shutdown_requeues_a_run_in_progress(tmp_path, monkeypatch, mock_rag):
+    """Остановка сервиса посреди прогона: прогон возвращается в очередь и после запуска выполняется заново."""
+    import time as _time
+    from fastapi.testclient import TestClient
+    from app.api import create_app
+    from app.config import Settings
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SECRET_KEY", "k")
+    monkeypatch.setenv("ALLOW_PRIVATE_TARGETS", "true")
+    original = mock_rag["default"]
+    mock_rag["default"] = "не знаю"
+    cfg = {"url": mock_rag["url"], "concurrency": 1, "headers": {"Authorization": "Bearer rag-secret"},
+           "body": '{"messages": [{"role": "user", "content": "{{question}}"}]}', "answer_path": "choices.0.message.content"}
+    with TestClient(create_app(Settings())) as c:
+        register(c)
+        pid = project(c, "industrial")["id"]
+        tid = target(c, pid, "http", config=cfg)["id"]
+        rid = c.post(f"/v1/projects/{pid}/runs", json={"target_id": tid, "repeats": 5}).json()["id"]
+        while c.get(f"/v1/runs/{rid}").json()["done"] < 3:
+            _time.sleep(0.02)
+    # сервис остановлен: прогон снова в очереди, а не завис в «running»
+    with TestClient(create_app(Settings())) as c:
+        c.post("/v1/auth/login", json={"email": "eng@example.com", "password": "password123"})
+        run = wait(c, rid, timeout=60)
+        assert run["status"] == "done" and run["summary"]["total"] == 31 * 5
+    mock_rag["default"] = original

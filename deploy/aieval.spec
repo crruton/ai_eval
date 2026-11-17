@@ -11,7 +11,7 @@ a = Analysis(
     pathex=[str(root)],
     datas=[(str(root / "packs"), "packs"), (str(root / "web"), "web")],
     hiddenimports=collect_submodules("uvicorn") + collect_submodules("app") + ["anthropic", "pypdf"],
-    excludes=["pytest", "tkinter"],
+    excludes=["pytest", "tkinter", "psycopg", "psycopg_pool", "psycopg_binary"],   # exe работает на SQLite
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="aieval", console=True, upx=False)

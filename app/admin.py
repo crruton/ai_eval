@@ -18,7 +18,7 @@ import sys
 import time
 
 from .config import Settings
-from .db import DB, dumps_z, loads
+from .db import connect, dumps_z, loads
 from .jobs import Janitor
 from .security import hash_password
 
@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep", "compact"):
         print(__doc__)
         return 2
-    db = DB(cfg.db_path)
+    db = connect(cfg)
     need_arg = cmd in ("set-password", "verify", "delete-user", "backup")
     if need_arg and len(args) < 2:
         print(__doc__)
@@ -55,10 +55,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{u['email']:<40} создан {time.strftime('%Y-%m-%d', time.localtime(u['created_at']))}  был {seen}"
                   f"  {'почта подтверждена' if u['email_verified'] else 'почта не подтверждена'}")
     elif cmd == "backup":
+        if db.kind == "postgres":
+            print("База — PostgreSQL: снимайте копию штатно, например: pg_dump \"$DATABASE_URL\" > backup.sql")
+            return 1
         db.backup(args[1])
         print("Копия сохранена:", args[1])
     elif cmd == "sweep":
         print(Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days).sweep())
+    elif cmd == "compact" and db.kind == "postgres":
+        print("База — PostgreSQL: наборы кейсов всегда хранятся сжатыми, место освобождает autovacuum.")
     elif cmd == "compact":
         before = os.path.getsize(cfg.db_path)
         rows = db.q("SELECT id, suite FROM runs WHERE typeof(suite)='text'")

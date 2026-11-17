@@ -48,9 +48,11 @@ class Extractor:
         self.db.x("UPDATE extractions SET status='queued', done=0 WHERE status='running' AND created_at < ?", now() - 30)
         self._thread.start()
 
-    def stop(self):
+    def stop(self, timeout: float = 5.0):
         self._stop.set()
         self._wake.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout)   # запрос к модели может идти дольше — задача вернётся в очередь при запуске
 
     def notify(self):
         self._wake.set()
@@ -72,6 +74,8 @@ class Extractor:
         llm = None
 
         def fail(message: str):
+            if self._stop.is_set():
+                return   # остановка сервиса: задача останется «running» и вернётся в очередь при запуске
             self.db.x("UPDATE extractions SET status='failed', error=?, secret=NULL, finished_at=? WHERE id=?", message, now(), job_id)
 
         try:
@@ -112,6 +116,8 @@ class Janitor:
 
     def stop(self):
         self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(5)
 
     def sweep(self) -> dict:
         t = now()

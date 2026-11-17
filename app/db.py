@@ -1,4 +1,8 @@
-"""Хранилище: SQLite, одно соединение на поток, схема создаётся при старте."""
+"""Хранилище: SQLite (по умолчанию) или PostgreSQL (`DATABASE_URL`). Схема создаётся и обновляется при старте.
+
+Код сервиса пишет запросы с параметрами `?` на общем подмножестве SQL, которое понимают обе СУБД;
+адаптер PostgreSQL переводит `?` в `%s`. Специфичное для одной СУБД (PRAGMA, typeof, VACUUM) — только здесь и в admin.
+"""
 from __future__ import annotations
 
 import json
@@ -49,8 +53,10 @@ CREATE TABLE IF NOT EXISTS results (
 """
 
 
-# Миграции применяются по порядку и один раз; номер версии хранится в PRAGMA user_version.
-# Новая миграция — новый элемент в конце списка. Существующие не редактируются.
+# Миграции применяются по порядку и один раз; номер версии хранится в PRAGMA user_version (SQLite)
+# или в таблице schema_version (PostgreSQL). Новая миграция — новый элемент в конце списка; существующие
+# не редактируются. Начиная с шестой, миграция — словарь {"sqlite": "...", "postgres": "..."}, если SQL различается,
+# или строка, если он одинаков для обеих СУБД.
 MIGRATIONS = [
     """
     ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;
@@ -107,7 +113,19 @@ MIGRATIONS = [
 ]
 
 
+def _statements(script: str) -> list[str]:
+    return [s.strip() for s in script.split(";") if s.strip()]
+
+
+def _script(migration, dialect: str) -> str:
+    return migration[dialect] if isinstance(migration, dict) else migration
+
+
 class DB:
+    """SQLite: одно соединение на поток, записи внутри процесса сериализуются."""
+
+    kind = "sqlite"
+
     def __init__(self, path: Path | str):
         self.path = str(path)
         if self.path != ":memory:":
@@ -131,14 +149,12 @@ class DB:
         conn = self.conn
         conn.execute("BEGIN EXCLUSIVE")
         try:
-            for statement in (s.strip() for s in SCHEMA.split(";")):
-                if statement:
-                    conn.execute(statement)
+            for statement in _statements(SCHEMA):
+                conn.execute(statement)
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            for number, script in enumerate(MIGRATIONS[version:], version + 1):
-                for statement in (s.strip() for s in script.split(";")):
-                    if statement:
-                        conn.execute(statement)
+            for number, migration in enumerate(MIGRATIONS[version:], version + 1):
+                for statement in _statements(_script(migration, "sqlite")):
+                    conn.execute(statement)
                 conn.execute(f"PRAGMA user_version={number}")
             conn.execute("COMMIT")
         except BaseException:
@@ -190,6 +206,147 @@ class DB:
     def many(self, sql: str, rows: list[tuple]) -> None:
         with self._lock:
             self.conn.executemany(sql, rows)
+
+    def close(self) -> None:
+        pass   # соединения потоков закрываются вместе с процессом
+
+
+# Схема PostgreSQL — итог всех миграций SQLite на момент появления PostgreSQL (их было PG_BASELINE).
+# Порядок столбцов совпадает с SQLite: часть INSERT в коде перечисляет значения без имён столбцов.
+PG_BASELINE = 5
+SCHEMA_PG = """
+CREATE TABLE users (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT,
+  is_guest INTEGER NOT NULL DEFAULT 0, created_at DOUBLE PRECISION NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0, last_seen_at DOUBLE PRECISION);
+CREATE TABLE sessions (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at DOUBLE PRECISION NOT NULL);
+CREATE INDEX sessions_by_expiry ON sessions(expires_at);
+CREATE TABLE api_keys (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL,
+  created_at DOUBLE PRECISION NOT NULL, last_used_at DOUBLE PRECISION);
+CREATE TABLE custom_packs (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pack_id TEXT NOT NULL, source TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL,
+  UNIQUE(user_id, pack_id));
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, pack_id TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}',
+  overlay TEXT NOT NULL DEFAULT '{}', overlay_text TEXT NOT NULL DEFAULT '{}',
+  created_at DOUBLE PRECISION NOT NULL, team_id TEXT);
+CREATE INDEX projects_by_team ON projects(team_id);
+CREATE TABLE targets (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, kind TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}',
+  created_at DOUBLE PRECISION NOT NULL);
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, target_id TEXT, target_name TEXT NOT NULL, target_kind TEXT NOT NULL,
+  status TEXT NOT NULL, error TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
+  suite BYTEA NOT NULL, summary TEXT, share_token TEXT UNIQUE,
+  created_at DOUBLE PRECISION NOT NULL, started_at DOUBLE PRECISION, finished_at DOUBLE PRECISION,
+  options TEXT NOT NULL DEFAULT '{}', secret TEXT);
+CREATE INDEX runs_by_project ON runs(project_id, created_at);
+CREATE INDEX runs_by_status ON runs(status, created_at);
+CREATE TABLE results (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, case_id TEXT NOT NULL, repeat INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL, hops INTEGER NOT NULL, question TEXT NOT NULL,
+  answer TEXT, contexts TEXT, latency_ms DOUBLE PRECISION, error TEXT, score TEXT NOT NULL,
+  passed INTEGER NOT NULL, PRIMARY KEY (run_id, case_id, repeat));
+CREATE TABLE email_tokens (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL, expires_at DOUBLE PRECISION NOT NULL);
+CREATE TABLE extractions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, status TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}', secret TEXT,
+  input TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+  result TEXT, stats TEXT, error TEXT, created_at DOUBLE PRECISION NOT NULL, finished_at DOUBLE PRECISION);
+CREATE INDEX extractions_by_status ON extractions(status, created_at);
+CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL);
+CREATE TABLE team_members (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (team_id, user_id));
+CREATE TABLE team_invites (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, email TEXT NOT NULL,
+  role TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (team_id, email));
+CREATE TABLE events (
+  id BIGSERIAL PRIMARY KEY, at DOUBLE PRECISION NOT NULL, user_id TEXT, user_email TEXT,
+  team_id TEXT, project_id TEXT, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX events_by_project ON events(project_id, at);
+CREATE INDEX events_by_team ON events(team_id, at);
+"""
+
+
+class PostgresDB:
+    """PostgreSQL: пул соединений, каждый запрос — в своей автофиксации. Так несколько серверов делят одну базу."""
+
+    kind = "postgres"
+    MIGRATION_LOCK = 7243911   # номер рекомендательной блокировки: схему меняет один процесс
+
+    def __init__(self, url: str, pool_size: int = 10):
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        self.url = url
+        self.pool = ConnectionPool(url, min_size=1, max_size=max(2, pool_size), open=True, timeout=30,
+                                   kwargs={"autocommit": True, "row_factory": dict_row})
+        self._migrate()
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return sql.replace("%", "%%").replace("?", "%s")
+
+    def _migrate(self) -> None:
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (self.MIGRATION_LOCK,))
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+            row = conn.execute("SELECT version FROM schema_version").fetchone()
+            if row is None:
+                for statement in _statements(SCHEMA_PG):
+                    conn.execute(statement)
+                version = PG_BASELINE
+                conn.execute("INSERT INTO schema_version VALUES (%s)", (version,))
+            else:
+                version = row["version"]
+            for number, migration in enumerate(MIGRATIONS[version:], version + 1):
+                for statement in _statements(_script(migration, "postgres")):
+                    conn.execute(statement)
+                conn.execute("UPDATE schema_version SET version=%s", (number,))
+
+    def q(self, sql: str, *args) -> list[dict]:
+        with self.pool.connection() as conn:
+            return conn.execute(self._sql(sql), args).fetchall()
+
+    def one(self, sql: str, *args) -> dict | None:
+        with self.pool.connection() as conn:
+            return conn.execute(self._sql(sql), args).fetchone()
+
+    def x(self, sql: str, *args) -> int:
+        with self.pool.connection() as conn:
+            return conn.execute(self._sql(sql), args).rowcount
+
+    def returning(self, sql: str, *args) -> list[dict]:
+        return self.q(sql, *args)
+
+    def many(self, sql: str, rows: list[tuple]) -> None:
+        with self.pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            cur.executemany(self._sql(sql), rows)
+
+    def backup(self, target) -> None:
+        raise NotImplementedError("Для PostgreSQL используйте pg_dump — см. docs/05-production.md")
+
+    def close(self) -> None:
+        self.pool.close()
+
+
+def connect(cfg) -> DB | PostgresDB:
+    """Хранилище по настройкам: DATABASE_URL — PostgreSQL, иначе файл SQLite в DATA_DIR."""
+    if getattr(cfg, "database_url", ""):
+        return PostgresDB(cfg.database_url, cfg.db_pool_size)
+    return DB(cfg.db_path)
 
 
 def new_id() -> str:

@@ -1,7 +1,10 @@
 """Исполнитель прогонов: забирает прогоны из очереди и опрашивает подключённый RAG."""
 from __future__ import annotations
 
+import json
 import logging
+import os
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,8 +17,11 @@ from .security import SecretBox
 
 log = logging.getLogger("aieval.runner")
 
-INSERT_RESULT = ("INSERT OR REPLACE INTO results (run_id, case_id, repeat, category, hops, question, answer, contexts, "
-                 "latency_ms, error, score, passed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+INSERT_RESULT = ("INSERT INTO results (run_id, case_id, repeat, category, hops, question, answer, contexts, "
+                 "latency_ms, error, score, passed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                 "ON CONFLICT (run_id, case_id, repeat) DO UPDATE SET category=excluded.category, hops=excluded.hops, "
+                 "question=excluded.question, answer=excluded.answer, contexts=excluded.contexts, latency_ms=excluded.latency_ms, "
+                 "error=excluded.error, score=excluded.score, passed=excluded.passed")
 MAX_JUDGED = 300   # потолок обращений к судье за один прогон
 
 JUDGE_SYSTEM = """Ты проверяешь ответ системы вопросов и ответов. Автоматическая сверка по ключевым фактам \
@@ -75,9 +81,15 @@ class Runner:
         for t in self._threads:
             t.start()
 
-    def stop(self):
+    def stop(self, timeout: float = 15.0):
+        """Останавливает исполнителей и ждёт их, чтобы база закрылась после последней записи.
+        Прерванный прогон возвращается в очередь и будет выполнен заново после запуска."""
         self._stop.set()
         self._wake.set()
+        deadline = now() + timeout
+        for t in self._threads:
+            if t.is_alive():
+                t.join(max(0.0, deadline - now()))
 
     def notify(self):
         self._wake.set()
@@ -89,9 +101,19 @@ class Runner:
                 self._wake.wait(2.0)
                 self._wake.clear()
                 continue
+            began = now()
             try:
+                log.info(json.dumps({"event": "run.started", "run": run_id, "worker": f"{socket.gethostname()}/{os.getpid()}"}))
                 self.execute(run_id)
+                row = self.db.one("SELECT status FROM runs WHERE id=?", run_id)
+                log.info(json.dumps({"event": "run.finished", "run": run_id, "status": row["status"] if row else "deleted",
+                                     "seconds": round(now() - began, 1)}))
             except Exception as ex:  # noqa: BLE001 — прогон не должен ронять исполнителя
+                if self._stop.is_set():
+                    # сервис останавливается и база уже закрыта: прогон останется «running»
+                    # и вернётся в очередь при следующем запуске
+                    log.warning("run %s interrupted by shutdown", run_id)
+                    return
                 log.exception("run %s failed", run_id)
                 self.db.x("UPDATE runs SET status='failed', error=?, finished_at=? WHERE id=?",
                           f"Внутренняя ошибка: {type(ex).__name__}", now(), run_id)
@@ -124,7 +146,7 @@ class Runner:
         options = loads(run["options"], {}) if "options" in run.keys() else {}
         repeats = max(1, min(int(options.get("repeats") or 1), 5))
         work = [(rep, case) for rep in range(repeats) for case in cases]
-        done, started, timed_out = 0, now(), False
+        done, started, timed_out, interrupted = 0, now(), False, False
         try:
             with ThreadPoolExecutor(max_workers=conn.concurrency) as pool:
                 for (rep, case), reply in zip(work, pool.map(conn.ask, [c for _, c in work])):
@@ -134,11 +156,15 @@ class Runner:
                     done += 1
                     self.db.x("UPDATE runs SET done=? WHERE id=? AND status='running'", done, run_id)
                     timed_out = now() - started > self.timeout
-                    if timed_out or (done % 5 == 0 and self._cancelled(run_id)):
+                    interrupted = self._stop.is_set()
+                    if timed_out or interrupted or (done % 5 == 0 and self._cancelled(run_id)):
                         pool.shutdown(wait=False, cancel_futures=True)
                         break
         finally:
             conn.close()
+        if interrupted:   # остановка сервиса: прогон начнётся заново после запуска
+            self.db.x("UPDATE runs SET status='queued', done=0 WHERE id=? AND status='running'", run_id)
+            return
         if self._cancelled(run_id):
             if self.db.one("SELECT id FROM runs WHERE id=?", run_id):
                 finalize(self.db, run_id, suite, status="cancelled")

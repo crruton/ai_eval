@@ -1,3 +1,4 @@
+import pytest
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -94,6 +95,7 @@ def test_llm_judge_credits_paraphrases_without_changing_the_strict_score(tmp_pat
         assert c.app.state.db.one("SELECT secret FROM runs WHERE id=?", rid)["secret"] is None   # ключ удалён после прогона
 
 
+@pytest.mark.sqlite_only
 def test_results_survive_the_repeat_migration(tmp_path):
     path = tmp_path / "v1.db"
     old = sqlite3.connect(path)

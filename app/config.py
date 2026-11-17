@@ -18,6 +18,9 @@ class Settings:
         env = os.environ.get
         self.data_dir = Path(env("DATA_DIR", ROOT / "data"))
         self.db_path = Path(env("DB_PATH", self.data_dir / "aieval.db"))
+        # PostgreSQL вместо файла SQLite: postgresql://user:password@host:5432/dbname — нужен для нескольких серверов
+        self.database_url = env("DATABASE_URL", "")
+        self.db_pool_size = int(env("DB_POOL_SIZE", "10"))
         self.packs_dir = Path(env("PACKS_DIR", ROOT / "packs"))
         self.web_dir = Path(env("WEB_DIR", ROOT / "web"))
         # Ключ шифрования секретов подключений. В продакшене обязателен.

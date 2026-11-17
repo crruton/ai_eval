@@ -188,6 +188,7 @@ def test_janitor_removes_abandoned_guests_and_expired_sessions(client):
     assert db.one("SELECT COUNT(*) c FROM projects")["c"] == 0
 
 
+@pytest.mark.sqlite_only
 def test_existing_database_is_migrated_in_place(tmp_path):
     """База первой версии (без новых колонок и таблиц) открывается новой версией без потери данных."""
     path = tmp_path / "old.db"
@@ -216,6 +217,7 @@ def test_run_times_out_instead_of_hanging(client, mock_rag):
     assert run["status"] == "failed" and "превышено время" in run["error"] and run["summary"]["total"] < 18
 
 
+@pytest.mark.sqlite_only
 def test_concurrent_start_migrates_once(tmp_path):
     """Несколько процессов открывают новую базу одновременно — схема создаётся один раз и без ошибок."""
     import threading
@@ -260,6 +262,7 @@ def test_api_answers_in_english_when_asked(client):
     assert "| Графовый балл |" in client.get(f"/v1/runs/{rid}/export?format=md").text
 
 
+@pytest.mark.sqlite_only
 def test_suites_are_stored_compressed_and_old_rows_stay_readable(client, tmp_path, monkeypatch):
     register(client)
     pid = project(client, "industrial")["id"]
@@ -319,3 +322,38 @@ def test_access_log_levels(client):
         assert len(records) == 3
     finally:
         log.removeHandler(handler)
+
+
+@pytest.mark.postgres_only
+def test_postgres_schema_is_created_once_by_concurrent_processes(postgres_database):
+    """Несколько серверов стартуют одновременно на одной базе — схему создаёт один, остальные ждут блокировку."""
+    import threading
+    from app.db import MIGRATIONS, PostgresDB
+    errors, dbs = [], []
+
+    def start():
+        try:
+            dbs.append(PostgresDB(postgres_database, pool_size=2))
+        except Exception as ex:  # noqa: BLE001
+            errors.append(repr(ex))
+
+    threads = [threading.Thread(target=start) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    try:
+        assert errors == []
+        assert dbs[0].one("SELECT version FROM schema_version")["version"] == len(MIGRATIONS)
+        assert dbs[0].one("SELECT COUNT(*) c FROM schema_version")["c"] == 1
+        # набор кейсов хранится как bytea и читается тем же loads
+        from app.db import dumps_z, loads
+        dbs[0].x("INSERT INTO users (id, email, password_hash, is_guest, created_at) VALUES (?,?,?,0,?)", "u", "a@b.co", "h", 1.5)
+        dbs[0].x("INSERT INTO projects (id, user_id, name, pack_id, created_at) VALUES (?,?,?,?,?)", "p", "u", "n", "core", 1.0)
+        dbs[0].x("INSERT INTO runs (id, project_id, user_id, target_name, target_kind, status, suite, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                 "r", "p", "u", "t", "upload", "done", dumps_z({"cases": [1, 2]}), 1794854123.456789)
+        row = dbs[0].one("SELECT suite, created_at FROM runs WHERE id=?", "r")
+        assert loads(row["suite"]) == {"cases": [1, 2]} and row["created_at"] == 1794854123.456789   # время без потери точности
+    finally:
+        for db in dbs:
+            db.close()

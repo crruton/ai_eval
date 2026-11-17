@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .config import Settings
 from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
-from .db import DB, dumps, dumps_z, loads, new_id, now
+from .db import connect, dumps, dumps_z, loads, new_id, now
 from .generators import CATEGORIES
 from .i18n import english, wants_english
 from .jobs import Extractor, Janitor, file_text
@@ -62,7 +62,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     problems = cfg.production_problems()
     if problems:
         raise RuntimeError("Конфигурация не готова для ENV=production:\n  - " + "\n  - ".join(problems))
-    db = DB(cfg.db_path)
+    db = connect(cfg)
     secret = cfg.secret_key
     if not secret:  # для локального запуска: ключ живёт рядом с базой
         key_file = Path(cfg.data_dir) / "secret.key"
@@ -99,6 +99,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         runner.stop()
         extractor.stop()
         janitor.stop()
+        db.close()
 
     app = FastAPI(title="AI Eval", version=__version__, lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
     app.state.db, app.state.runner, app.state.registry, app.state.cfg = db, runner, registry, cfg
@@ -296,7 +297,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     def accept_invites(user_id: str, email: str) -> None:
         for inv in db.q("SELECT * FROM team_invites WHERE email=?", email):
-            db.x("INSERT OR IGNORE INTO team_members VALUES (?,?,?,?)", inv["team_id"], user_id, inv["role"], now())
+            db.x("INSERT INTO team_members VALUES (?,?,?,?) ON CONFLICT DO NOTHING", inv["team_id"], user_id, inv["role"], now())
         db.x("DELETE FROM team_invites WHERE email=?", email)
 
     @app.post("/v1/auth/login")
