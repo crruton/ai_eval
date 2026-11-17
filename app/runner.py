@@ -39,6 +39,14 @@ class Verdict(BaseModel):
     reason: str = Field(description="Одна короткая фраза: почему")
 
 
+def judge_prompt(case: dict, answer: str) -> str:
+    """Что видит судья: вопрос, эталон, обязательные и запрещённые факты, ответ системы."""
+    return (f"Вопрос: {case['question']}\n\nЭталонный ответ: {case['gold_answer']}\n"
+            f"Обязательные факты: {'; '.join(f['label'] for f in case['required']) or '—'}\n"
+            f"Запрещённые утверждения: {'; '.join(f['label'] for f in case['forbidden']) or '—'}\n\n"
+            f"Ответ системы:\n{answer[:6000]}")
+
+
 def result_row(run_id: str, case: dict, reply: dict, score: dict, repeat: int = 0) -> tuple:
     return (run_id, case["id"], repeat, case["category"], case["hops"], case["question"],
             (reply.get("answer") or "")[:20000], dumps((reply.get("contexts") or [])[:30]),
@@ -200,12 +208,8 @@ class Runner:
                 case = cases.get(r["case_id"])
                 if not case:
                     continue
-                user = (f"Вопрос: {case['question']}\n\nЭталонный ответ: {case['gold_answer']}\n"
-                        f"Обязательные факты: {'; '.join(f['label'] for f in case['required']) or '—'}\n"
-                        f"Запрещённые утверждения: {'; '.join(f['label'] for f in case['forbidden']) or '—'}\n\n"
-                        f"Ответ системы:\n{(r['answer'] or '')[:6000]}")
                 try:
-                    verdict: Verdict = llm.complete(JUDGE_SYSTEM, user, Verdict)
+                    verdict: Verdict = llm.complete(JUDGE_SYSTEM, judge_prompt(case, r["answer"] or ""), Verdict)
                 except Exception as ex:  # noqa: BLE001 — один сбой судьи не останавливает остальные
                     self.db.x("UPDATE runs SET error=? WHERE id=?", f"LLM-судья: {ex}", run["id"])
                     break

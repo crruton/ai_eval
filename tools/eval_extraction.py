@@ -6,7 +6,10 @@
 
     python tools/eval_extraction.py                         # режим без модели
     ANTHROPIC_API_KEY=... python tools/eval_extraction.py --provider anthropic
+    OPENAI_API_KEY=... python tools/eval_extraction.py --provider openai --model <модель>
     python tools/eval_extraction.py --provider openai_compatible --base-url http://localhost:11434/v1 --model qwen2.5:7b
+    # без ключа — через заглушку tools/mock_llm.py (проверяет тракт, цифры качества не значимы):
+    python tools/eval_extraction.py --provider anthropic --api-key stub --base-url http://127.0.0.1:8790
 
 Запросы к модели платные: на все десять пакетов уходит несколько десятков вызовов.
 """
@@ -27,10 +30,10 @@ from app.packs import PackError, PackRegistry  # noqa: E402
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--provider", choices=["anthropic", "openai_compatible"], help="модель; без неё — режим правил")
+    p.add_argument("--provider", choices=["anthropic", "openai", "openai_compatible"], help="модель; без неё — режим правил")
     p.add_argument("--model", default="")
     p.add_argument("--base-url", default="")
-    p.add_argument("--api-key", default=os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("EXTRACT_API_KEY") or "")
+    p.add_argument("--api-key", default=os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY") or os.environ.get("EXTRACT_API_KEY") or "")
     p.add_argument("--packs", default="", help="список пакетов через запятую (по умолчанию все)")
     p.add_argument("--json", action="store_true", help="вывести JSON вместо таблицы")
     a = p.parse_args()

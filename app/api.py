@@ -718,10 +718,13 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                     err(422, "Неизвестный провайдер модели")
                 if own["provider"] == "anthropic" and not own.get("api_key"):
                     err(422, "Нужен ключ Anthropic API")
+                if own["provider"] == "openai" and not (own.get("api_key") and own.get("model")):
+                    err(422, "Нужен ключ OpenAI API и название модели")
                 if own["provider"] == "openai_compatible" and not (own.get("base_url") and own.get("model")):
                     err(422, "Укажите адрес сервера модели и название модели")
+                # адрес облачных API пользователь не задаёт: иначе запрос с его ключом ушёл бы куда угодно мимо проверки адресов
                 params.update({"provider": own["provider"], "model": str(own.get("model") or "")[:100],
-                               "base_url": str(own.get("base_url") or "")[:500]})
+                               "base_url": str(own.get("base_url") or "")[:500] if own["provider"] == "openai_compatible" else ""})
                 secret = box.seal(str(own["api_key"])) if own.get("api_key") else None
             elif server_llm_for(user):
                 params.update({"provider": cfg.extract_provider, "model": cfg.extract_model, "base_url": cfg.extract_base_url})

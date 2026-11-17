@@ -100,6 +100,7 @@ After changing the extension, download the corpus again and refresh your RAG ind
 | Mode | When to use |
 |---|---|
 | Claude | The main mode: the model reads the documents. Needs the service's key or your Anthropic API key |
+| OpenAI | Your OpenAI API key and a model name; requests go through the Responses API |
 | Your own model | Air-gapped setups: an OpenAI-compatible server (Ollama, vLLM) |
 | Without a model | A smoke test only: recognises just explicit wording such as “is part of”, “leads” |
 

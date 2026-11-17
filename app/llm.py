@@ -1,9 +1,13 @@
 """LLM для извлечения графа из документов.
 
-Два независимых провайдера:
-  * `anthropic` — Claude через официальный SDK со структурированным выводом;
+Три независимых провайдера:
+  * `anthropic` — Claude через официальный SDK (Messages API) со структурированным выводом;
+  * `openai` — модели OpenAI через Responses API со структурированным выводом;
   * `openai_compatible` — локальные и self-hosted модели (Ollama, vLLM, LM Studio)
     по протоколу chat/completions, для закрытых контуров.
+
+Адрес API (`base_url`) у первых двух задаёт только владелец сервиса (EXTRACT_BASE_URL) или инструменты
+замеров — например, чтобы направить запросы в заглушку `tools/mock_llm.py`, пока нет настоящего ключа.
 """
 from __future__ import annotations
 
@@ -17,7 +21,9 @@ from pydantic import BaseModel, ValidationError
 from .security import UnsafeURL, check_url, pin
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
-PROVIDERS = {"anthropic": "Claude (Anthropic)", "openai_compatible": "OpenAI-совместимый сервер (Ollama, vLLM…)"}
+PROVIDERS = {"anthropic": "Claude (Anthropic)", "openai": "OpenAI (Responses API)",
+             "openai_compatible": "OpenAI-совместимый сервер (Ollama, vLLM…)"}
+OPENAI_URL = "https://api.openai.com/v1"
 
 
 class LLMError(Exception):
@@ -43,6 +49,8 @@ class ClaudeLLM:
         kwargs = {"api_key": cfg.api_key, "max_retries": 3, "timeout": 600.0}
         if http_client is not None:
             kwargs["http_client"] = http_client
+        if cfg.base_url:
+            kwargs["base_url"] = cfg.base_url.rstrip("/").removesuffix("/v1")
         self.client = anthropic.Anthropic(**kwargs)
         self.model = cfg.model or DEFAULT_CLAUDE_MODEL
 
@@ -82,18 +90,19 @@ class ClaudeLLM:
         return response.parsed_output
 
 
-class OpenAICompatLLM:
-    def __init__(self, cfg: LLMConfig, allow_private: bool):
-        if not cfg.base_url:
-            raise LLMError("Укажите адрес сервера модели, например http://localhost:11434/v1")
-        self.url = cfg.base_url.rstrip("/") + "/chat/completions"
+class _HttpLLM:
+    """Общее для провайдеров поверх HTTP: проверка адреса, привязка к IP, ключ."""
+    path = ""
+
+    def __init__(self, cfg: LLMConfig, allow_private: bool, base_url: str):
+        self.url = base_url.rstrip("/") + self.path
         self.model, self.key, self.allow_private = cfg.model, cfg.api_key, allow_private
         self.client = httpx.Client(timeout=300, follow_redirects=False)
 
     def close(self):
         self.client.close()
 
-    def complete(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
+    def post(self, body: dict) -> httpx.Response:
         url, headers, ext = self.url, {"Content-Type": "application/json"}, {}
         try:
             ip = check_url(url, self.allow_private)
@@ -104,10 +113,6 @@ class OpenAICompatLLM:
             headers["Host"], ext = host, {"sni_hostname": host.rsplit(":", 1)[0] if host.count(":") == 1 else host}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key
-        instructions = (system + "\n\nОтветь одним JSON-объектом без пояснений. JSON Schema ответа:\n"
-                        + json.dumps(schema.model_json_schema(), ensure_ascii=False))
-        body = {"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": user}]}
         try:
             resp = self.client.send(self.client.build_request("POST", url, json=body, headers=headers, extensions=ext))
         except httpx.TimeoutException:
@@ -116,8 +121,51 @@ class OpenAICompatLLM:
             raise LLMError(f"Нет связи с сервером модели: {type(ex).__name__}") from None
         if resp.status_code in (401, 403):
             raise LLMError("Сервер модели отклонил ключ доступа")
+        if resp.status_code == 429:
+            raise LLMError("Превышен лимит запросов к модели — повторите позже")
         if resp.status_code >= 400:
             raise LLMError(f"Сервер модели ответил ошибкой HTTP {resp.status_code}")
+        return resp
+
+
+class OpenAIResponsesLLM(_HttpLLM):
+    """OpenAI Responses API: структурированный вывод по JSON Schema (text.format)."""
+    path = "/responses"
+
+    def __init__(self, cfg: LLMConfig, allow_private: bool):
+        super().__init__(cfg, allow_private, cfg.base_url or OPENAI_URL)
+
+    def complete(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
+        body = {"model": self.model, "instructions": system, "input": user, "max_output_tokens": 16000,
+                "text": {"format": {"type": "json_schema", "name": schema.__name__,
+                                    "schema": schema.model_json_schema(), "strict": False}}}
+        data = self.post(body).json()
+        if data.get("status") == "incomplete":
+            raise LLMError("Ответ модели обрезан — уменьшите размер документа")
+        parts = [c for item in data.get("output") or [] if item.get("type") == "message" for c in item.get("content") or []]
+        if any(c.get("type") == "refusal" for c in parts):
+            raise LLMError("Модель отказалась обрабатывать этот фрагмент документа")
+        text = "".join(c.get("text") or "" for c in parts if c.get("type") == "output_text")
+        try:
+            return schema.model_validate_json(text)
+        except (ValueError, ValidationError):
+            raise LLMError("Модель вернула ответ не в ожидаемом формате") from None
+
+
+class OpenAICompatLLM(_HttpLLM):
+    path = "/chat/completions"
+
+    def __init__(self, cfg: LLMConfig, allow_private: bool):
+        if not cfg.base_url:
+            raise LLMError("Укажите адрес сервера модели, например http://localhost:11434/v1")
+        super().__init__(cfg, allow_private, cfg.base_url)
+
+    def complete(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
+        instructions = (system + "\n\nОтветь одним JSON-объектом без пояснений. JSON Schema ответа:\n"
+                        + json.dumps(schema.model_json_schema(), ensure_ascii=False))
+        body = {"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": user}]}
+        resp = self.post(body)
         try:
             text = resp.json()["choices"][0]["message"]["content"]
             match = re.search(r"\{.*\}", text, re.S)  # локальные модели любят обернуть JSON в ```json
@@ -131,6 +179,12 @@ def make_llm(cfg: LLMConfig, allow_private: bool):
         if not cfg.api_key:
             raise LLMError("Нужен ключ Anthropic API")
         return ClaudeLLM(cfg)
+    if cfg.provider == "openai":
+        if not cfg.api_key:
+            raise LLMError("Нужен ключ OpenAI API")
+        if not cfg.model:
+            raise LLMError("Укажите название модели OpenAI")
+        return OpenAIResponsesLLM(cfg, allow_private)
     if cfg.provider == "openai_compatible":
         if not cfg.model:
             raise LLMError("Укажите название модели")

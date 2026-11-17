@@ -716,12 +716,15 @@ async function viewExtract(eid) {
   const drawLlm = () => {
     clear(llmBox);
     if (mode !== "llm") return llmBox.append(h("div", { class: "note warn" }, "Без модели сервис распознаёт только явные формулировки: «входит в состав», «руководит», «расположен в», «принадлежит», «поставщик». Подходит для проверки и для закрытых контуров; для реальных документов лучше режим с моделью."));
-    const srcs = [opts.server_llm ? ["server", `Модель сервиса: ${opts.server_model}`] : null, ["anthropic", "Claude — свой ключ Anthropic API"], ["openai_compatible", "Своя модель: OpenAI-совместимый сервер (Ollama, vLLM…)"]].filter(Boolean);
+    const srcs = [opts.server_llm ? ["server", `Модель сервиса: ${opts.server_model}`] : null, ["anthropic", "Claude — свой ключ Anthropic API"], ["openai", "OpenAI — свой ключ OpenAI API"], ["openai_compatible", "Своя модель: OpenAI-совместимый сервер (Ollama, vLLM…)"]].filter(Boolean);
     llmBox.append(h("div", { class: "stack" },
       h("label", { class: "field" }, "Какая модель читает документы",
         h("select", { onchange: (e) => { source = e.target.value; drawLlm(); } }, srcs.map(([v, t]) => h("option", { value: v, selected: v === source }, t)))),
       source === "anthropic" ? h("label", { class: "field" }, "Ключ Anthropic API", key,
         h("span", { class: "hint" }, `Используется только для этой задачи, хранится зашифрованным и удаляется после завершения. Модель: ${opts.default_claude_model}.`)) : null,
+      source === "openai" ? h("div", { class: "grid cols-2" },
+        h("label", { class: "field" }, "Ключ OpenAI API", key, h("span", { class: "hint" }, "Используется только для этой задачи, хранится зашифрованным и удаляется после завершения.")),
+        h("label", { class: "field" }, "Название модели", model, h("span", { class: "hint" }, "Модель с поддержкой структурированного вывода (Responses API)"))) : null,
       source === "openai_compatible" ? h("div", { class: "grid cols-2" },
         h("label", { class: "field" }, "Адрес сервера модели", baseUrl, h("span", { class: "hint" }, "Адрес API, оканчивающийся на /v1")),
         h("label", { class: "field" }, "Название модели", model),
