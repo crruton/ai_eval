@@ -28,3 +28,4 @@
 | [0018](0018-shared-rate-limits.md) | Лимиты частоты чувствительных действий хранятся в базе | Принято |
 | [0019](0019-openai-responses-and-model-stub.md) | OpenAI через Responses API и заглушка модели для замеров | Принято |
 | [0020](0020-plans-and-yookassa.md) | Тарифы в рублях и оплата через ЮKassa | Принято |
+| [0021](0021-code-signing-and-installer.md) | Установщик Inno Setup и подпись по сертификату из секретов | Принято |

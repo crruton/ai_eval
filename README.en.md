@@ -21,7 +21,9 @@ The user guide is built into the app at `/help` in both languages
 **Executable (Windows, Linux, macOS).** Download `aieval.exe` from the
 [GitHub Actions builds](../../actions/workflows/build-app.yml) (artifact `aieval-windows`, kept for 7 days) or
 from a release and start it. It runs the server on this computer, picks a free port and opens
-the browser. No Python needed. Options: `--port`, `--data-dir`, `--no-browser`.
+the browser. No Python needed. Options: `--port`, `--data-dir`, `--no-browser`. On Windows there is
+also an installer, `aieval-setup.exe` (no admin rights, Start menu shortcut, uninstaller); release
+checksums are in `SHA256SUMS`. The files are not code-signed yet, so SmartScreen warns on first run.
 
 **Docker Compose.**
 

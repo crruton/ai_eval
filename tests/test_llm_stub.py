@@ -90,3 +90,33 @@ def test_judge_agreement_measurement(stub):
     finally:
         llm.close()
     assert summary["n"] == len(items) == len(rows) and 0 <= summary["agreement"] <= 1
+
+
+def test_service_model_client_is_shared_and_user_clients_are_not():
+    """Клиент с ключом сервиса создаётся один раз на процесс; клиент с ключом пользователя — на задачу."""
+    from app.llm import ClientCache
+    made = []
+
+    class Fake:
+        closed = False
+
+        def complete(self, *a):
+            return "ok"
+
+        def close(self):
+            self.closed = True
+
+    def factory(cfg, allow):
+        made.append(Fake())
+        return made[-1]
+
+    server = LLMConfig("anthropic", "", "server-key")
+    cache = ClientCache(factory, server)
+    a, b = cache(LLMConfig("anthropic", "", "server-key"), False), cache(LLMConfig("anthropic", "", "server-key"), False)
+    a.close()
+    assert len(made) == 1 and not made[0].closed and b.complete("s", "u", None) == "ok"
+    user = cache(LLMConfig("anthropic", "", "user-key"), False)
+    assert len(made) == 2 and user is made[1]                      # чужой ключ — свой клиент
+    cache.close()
+    assert made[0].closed
+    assert ClientCache(factory, None)(server, False) is made[-1]   # без модели сервиса кеша нет
