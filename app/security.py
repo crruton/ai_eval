@@ -104,8 +104,28 @@ def pin(url: str, ip: str) -> tuple[str, str]:
 
 
 # --- ограничение частоты --------------------------------------------------
+class SharedRateLimiter:
+    """Скользящее окно в базе: один счётчик на все процессы и экземпляры сервиса.
+
+    Для редких чувствительных действий (вход, регистрация, письма, проверка подключения): запись в базу на каждое
+    из них допустима. Общий лимит запросов к API остаётся в памяти процесса — там запросов на порядки больше.
+    Проверка и запись не атомарны: при одновременных попытках лимит может быть превышен на единицы.
+    """
+
+    def __init__(self, db):
+        self.db = db
+
+    def allow(self, key: str, limit: int, window: float) -> bool:
+        now = time.time()
+        used = self.db.one("SELECT COUNT(*) c FROM rate_events WHERE key=? AND at>?", key, now - window)["c"]
+        if used >= limit:
+            return False
+        self.db.x("INSERT INTO rate_events (key, at) VALUES (?, ?)", key, now)
+        return True
+
+
 class RateLimiter:
-    """Скользящее окно в памяти процесса: достаточно для одного экземпляра."""
+    """Скользящее окно в памяти процесса: для частых проверок, где запись в базу была бы дорогой."""
 
     def __init__(self):
         self._hits: dict[str, deque] = defaultdict(deque)

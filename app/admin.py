@@ -8,6 +8,7 @@
     backup PATH               согласованная копия базы без остановки сервиса
     sweep                     убрать истёкшие сессии и брошенные гостевые аккаунты
     compact                   сжать наборы кейсов в старых прогонах и вернуть место на диске (VACUUM)
+    copy-to-postgres PATH     перенести все данные из файла SQLite в PostgreSQL из DATABASE_URL (целевая база пустая)
     check-config              проверить настройки для ENV=production
 """
 from __future__ import annotations
@@ -33,6 +34,23 @@ def main(argv: list[str] | None = None) -> int:
             print("  -", p)
         print("OK: настройки годятся для production" if not problems else f"Проблем: {len(problems)}")
         return 1 if problems else 0
+    if cmd == "copy-to-postgres":
+        if len(args) < 2 or not cfg.database_url:
+            print("Укажите путь к файлу SQLite и задайте DATABASE_URL целевой базы PostgreSQL")
+            return 2
+        from .db import DB, PostgresDB, copy_sqlite_to_postgres
+        target = PostgresDB(cfg.database_url, 2)
+        try:
+            copied = copy_sqlite_to_postgres(DB(args[1]), target)
+        except ValueError as ex:
+            print(ex)
+            return 1
+        finally:
+            target.close()
+        for table, n in copied.items():
+            print(f"{n:>10}  {table}")
+        print("Готово. Запустите сервис с тем же SECRET_KEY, что был у установки на SQLite.")
+        return 0
     if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep", "compact"):
         print(__doc__)
         return 2

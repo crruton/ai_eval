@@ -131,6 +131,7 @@ class Janitor:
             "old_runs": self.db.x("DELETE FROM runs WHERE ? > 0 AND created_at < ? AND status IN ('done','failed','cancelled') "
                                   "AND share_token IS NULL", self.run_retention, t - self.run_retention) if self.run_retention else 0,
             "events": self.db.x("DELETE FROM events WHERE at<?", t - 365 * 86400),   # журнал действий хранится год
+            "rate_events": self.db.x("DELETE FROM rate_events WHERE at<?", t - 86400),  # окна лимитов — не длиннее суток
         }
         self.db.x("DELETE FROM teams WHERE id NOT IN (SELECT team_id FROM team_members)")
         self.db.x("UPDATE projects SET team_id=NULL WHERE team_id IS NOT NULL AND team_id NOT IN (SELECT id FROM teams)")

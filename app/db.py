@@ -110,6 +110,17 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS events_by_project ON events(project_id, at);
     CREATE INDEX IF NOT EXISTS events_by_team ON events(team_id, at);
     """,
+    # Счётчик чувствительных действий (вход, регистрация, письма) — общий для всех процессов и экземпляров.
+    {
+        "sqlite": """
+        CREATE TABLE IF NOT EXISTS rate_events (key TEXT NOT NULL, at REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS rate_events_by_key ON rate_events(key, at);
+        """,
+        "postgres": """
+        CREATE TABLE IF NOT EXISTS rate_events (key TEXT NOT NULL, at DOUBLE PRECISION NOT NULL);
+        CREATE INDEX IF NOT EXISTS rate_events_by_key ON rate_events(key, at);
+        """,
+    },
 ]
 
 
@@ -340,6 +351,41 @@ class PostgresDB:
 
     def close(self) -> None:
         self.pool.close()
+
+
+# Порядок переноса: сначала таблицы, на которые ссылаются другие
+COPY_ORDER = ["users", "sessions", "api_keys", "email_tokens", "custom_packs", "teams", "team_members", "team_invites",
+              "projects", "targets", "runs", "results", "extractions", "events", "rate_events"]
+
+
+def copy_sqlite_to_postgres(source: DB, target: PostgresDB, chunk: int = 2000) -> dict[str, int]:
+    """Переносит все данные установки на SQLite в пустую базу PostgreSQL. Возвращает число строк по таблицам."""
+    if target.one("SELECT COUNT(*) c FROM users")["c"]:
+        raise ValueError("Целевая база PostgreSQL не пуста — перенос возможен только в новую установку")
+    copied = {}
+    for table in COPY_ORDER:
+        cols = [r["name"] for r in source.q(f"PRAGMA table_info({table})")]
+        sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
+        total, offset = 0, 0
+        while True:
+            rows = source.q(f"SELECT {', '.join(cols)} FROM {table} LIMIT ? OFFSET ?", chunk, offset)
+            if not rows:
+                break
+            batch = []
+            for r in rows:
+                values = [r[c] for c in cols]
+                if table == "runs":   # в PostgreSQL набор кейсов — всегда сжатый bytea
+                    i = cols.index("suite")
+                    if isinstance(values[i], str):
+                        values[i] = dumps_z(loads(values[i]))
+                batch.append(tuple(values))
+            target.many(sql, batch)
+            total += len(rows)
+            offset += chunk
+        copied[table] = total
+    if copied.get("events"):   # счётчик журнала продолжает нумерацию после перенесённых записей
+        target.one("SELECT setval(pg_get_serial_sequence('events', 'id'), (SELECT MAX(id) FROM events))")
+    return copied
 
 
 def connect(cfg) -> DB | PostgresDB:

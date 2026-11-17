@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.config import Settings
-from app.db import DB, SCHEMA
+from app.db import DB, SCHEMA, dumps, loads
 from tests.test_api import project, register, target, wait
 from tests.test_extract import DOCS, LLM_DOCS, FakeLLM
 
@@ -357,3 +357,49 @@ def test_postgres_schema_is_created_once_by_concurrent_processes(postgres_databa
     finally:
         for db in dbs:
             db.close()
+
+
+def test_login_limit_is_shared_between_processes(tmp_path, monkeypatch):
+    """Два процесса на одной базе считают попытки входа вместе: лимит не умножается на число процессов."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SECRET_KEY", "k")
+    with TestClient(create_app(Settings())) as a, TestClient(create_app(Settings())) as b:
+        bad = {"email": "nobody@example.com", "password": "wrong-password"}
+        for i in range(20):
+            assert (a if i % 2 else b).post("/v1/auth/login", json=bad).status_code == 401
+        assert a.post("/v1/auth/login", json=bad).status_code == 429
+        assert b.post("/v1/auth/login", json=bad).status_code == 429
+        a.app.state.db.x("UPDATE rate_events SET at=at-86400")
+        assert a.app.state.janitor.sweep()["rate_events"] == 20       # старые отметки убираются
+        assert b.post("/v1/auth/login", json=bad).status_code == 401
+
+
+@pytest.mark.postgres_only
+def test_sqlite_installation_moves_to_postgres(tmp_path, monkeypatch, postgres_database):
+    """Работающая установка на SQLite переносится в PostgreSQL: те же пользователи, команды, прогоны и журнал."""
+    from app import admin
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SECRET_KEY", "same-secret")
+    monkeypatch.delenv("DATABASE_URL")
+    with TestClient(create_app(Settings())) as c:                       # исходная установка — SQLite
+        register(c)
+        team = c.post("/v1/teams", json={"name": "Команда"}).json()["id"]
+        pid = project(c, "industrial")["id"]
+        c.put(f"/v1/projects/{pid}", json={"team_id": team})
+        tid = target(c, pid, "http", config={"url": "https://rag.example.com/ask", "headers": {"Authorization": "Bearer s"}})["id"]
+        rid = wait(c, c.post(f"/v1/projects/{pid}/runs", json={"target_id": target(c, pid, "demo_graph")["id"]}).json()["id"])["id"]
+        db = c.app.state.db   # старый прогон с несжатым набором кейсов, как до версии 0.6
+        db.x("UPDATE runs SET suite=? WHERE id=?", dumps(loads(db.one("SELECT suite FROM runs WHERE id=?", rid)["suite"])), rid)
+        before = c.get(f"/v1/runs/{rid}/results").json()
+        events = len(c.get(f"/v1/projects/{pid}/events").json())
+    monkeypatch.setenv("DATABASE_URL", postgres_database)
+    assert admin.main(["copy-to-postgres", str(tmp_path / "aieval.db")]) == 0
+    assert admin.main(["copy-to-postgres", str(tmp_path / "aieval.db")]) == 1  # вторая попытка в непустую базу отклоняется
+    with TestClient(create_app(Settings())) as c:                       # та же установка — уже на PostgreSQL
+        assert c.app.state.db.kind == "postgres"
+        assert c.post("/v1/auth/login", json={"email": "eng@example.com", "password": "password123"}).status_code == 200
+        assert c.get(f"/v1/runs/{rid}/results").json() == before        # и текстовый набор старого прогона читается
+        assert c.get("/v1/teams").json()[0]["name"] == "Команда"
+        assert c.post(f"/v1/targets/{tid}/test").status_code == 200     # секрет подключения расшифровывается
+        c.post(f"/v1/projects/{pid}/runs", json={"target_id": target(c, pid, "demo_graph")["id"]})
+        assert len(c.get(f"/v1/projects/{pid}/events").json()) == events + 2   # журнал продолжает нумерацию

@@ -30,7 +30,7 @@ from .mailer import Mailer
 from .packs import Pack, PackError, PackRegistry, load_custom, merge_settings, parse_overlay
 from .runner import INSERT_RESULT, Runner, finalize, result_row
 from .scoring import compare, score_case
-from .security import RateLimiter, SecretBox, hash_password, new_token, token_hash, verify_password
+from .security import RateLimiter, SecretBox, SharedRateLimiter, hash_password, new_token, token_hash, verify_password
 
 COOKIE = "aieval_session"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -84,7 +84,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
     janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days)
     mailer = Mailer(cfg)
-    limiter = RateLimiter()
+    limiter = RateLimiter()               # общий лимит запросов к API: в памяти процесса
+    shared_limiter = SharedRateLimiter(db)  # вход, регистрация, письма: общий на все процессы и экземпляры
     metrics: Counter = Counter()
     started_at = time.time()
     origin = urlparse(cfg.public_url).netloc if cfg.public_url else ""
@@ -231,7 +232,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         return email, password
 
     def throttle(request: Request, name: str, limit: int, window: float = 600):
-        if not limiter.allow(f"{name}:{client_ip(request)}", int(limit * cfg.rate_limit_scale), window):
+        if not shared_limiter.allow(f"{name}:{client_ip(request)}", int(limit * cfg.rate_limit_scale), window):
             err(429, "Слишком много попыток. Подождите несколько минут")
 
     @app.get("/healthz")
