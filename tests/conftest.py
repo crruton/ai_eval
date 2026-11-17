@@ -40,13 +40,17 @@ def postgres_database(monkeypatch):
         return
     import psycopg
     name = "t_" + uuid.uuid4().hex[:12]
-    with psycopg.connect(PG_ADMIN_URL, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{name}"')
-    url = PG_ADMIN_URL.rsplit("/", 1)[0] + "/" + name
-    monkeypatch.setenv("DATABASE_URL", url)
-    yield url
-    with psycopg.connect(PG_ADMIN_URL, autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    # Служебное соединение открывается до теста и живёт до конца: тесты защиты от SSRF подменяют
+    # разрешение DNS, и новое соединение к «localhost» после этого ушло бы на поддельный адрес.
+    admin = psycopg.connect(PG_ADMIN_URL, autocommit=True)
+    try:
+        admin.execute(f'CREATE DATABASE "{name}"')
+        url = PG_ADMIN_URL.rsplit("/", 1)[0] + "/" + name
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield url
+        admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    finally:
+        admin.close()
 
 
 @pytest.fixture(scope="session")
