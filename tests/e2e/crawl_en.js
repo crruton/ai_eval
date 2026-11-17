@@ -24,6 +24,7 @@ require('fs').mkdirSync(OUT, { recursive: true });
   const call = (path, body) => page.evaluate(async ([path, body]) => (await fetch('/v1' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json(), [path, body]);
 
   await page.goto(B + '/'); await page.waitForSelector('#caps .card'); await scan('landing'); await page.screenshot({ path: OUT + '/en-01-landing.png', fullPage: true });
+  await page.goto(B + '/help'); await page.waitForSelector('#doc h2'); await scan('help');
   await page.goto(B + '/app#/login'); await page.waitForSelector('form'); await scan('login');
   await page.goto(B + '/app#/start'); await page.waitForSelector('.kpi.hero', { timeout: 20000 }); await scan('report'); await page.screenshot({ path: OUT + '/en-02-report.png', fullPage: true });
   for (let i = 0; i < 3; i++) { await page.click(`tbody tr.click >> nth=${i * 5}`); await page.waitForSelector('.drawer svg.graph'); await scan('case ' + i); if (i === 0) await page.screenshot({ path: OUT + '/en-03-case.png' }); await page.keyboard.press('Escape'); }
@@ -39,7 +40,7 @@ require('fs').mkdirSync(OUT, { recursive: true });
   await page.goto(`${B}/app#/r/${run3.id}`); await page.waitForSelector('.kpi:has-text("Stability")'); await scan('report with repeats');
   await page.click('tbody tr.click >> nth=0'); await page.waitForSelector('.drawer'); await scan('case with attempts'); await page.keyboard.press('Escape');
   await page.goto(B + '/app#/'); await page.waitForSelector('a.card'); await scan('projects');
-  for (const tab of ['runs', 'suite', 'targets', 'settings', 'integrate']) { await page.goto(`${B}/app#/p/${pid}/${tab}`); await page.waitForTimeout(700); await scan('project/' + tab); }
+  for (const tab of ['runs', 'suite', 'targets', 'settings', 'integrate', 'history']) { await page.goto(`${B}/app#/p/${pid}/${tab}`); await page.waitForTimeout(700); await scan('project/' + tab); }
   await page.goto(`${B}/app#/p/${pid}/settings`); await page.waitForSelector('textarea'); await page.fill('textarea >> nth=1', 'a; NOPE; b'); await page.waitForSelector('.note.err li'); await scan('settings error');
   await page.fill('textarea >> nth=1', ''); await page.locator('label:has-text("Centrality") input[type=checkbox]').uncheck(); await page.waitForSelector('.badge.warn'); await scan('settings dirty'); await page.screenshot({ path: OUT + '/en-04-settings.png', fullPage: true });
   await page.goto(`${B}/app#/p/${pid}/targets`); await page.waitForSelector('text=+ Add connection'); await page.click('text=+ Add connection'); await page.waitForSelector('input[type=url]'); await scan('target form http');

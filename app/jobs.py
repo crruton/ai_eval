@@ -120,6 +120,7 @@ class Janitor:
             # гость считается брошенным, если давно не заходил; его проекты и прогоны удаляются каскадом
             "guests": self.db.x("DELETE FROM users WHERE is_guest=1 AND COALESCE(last_seen_at, created_at)<?", t - self.guest_ttl),
             "extractions": self.db.x("DELETE FROM extractions WHERE finished_at IS NOT NULL AND finished_at<?", t - 30 * 86400),
+            "events": self.db.x("DELETE FROM events WHERE at<?", t - 365 * 86400),   # журнал действий хранится год
         }
         self.db.x("DELETE FROM teams WHERE id NOT IN (SELECT team_id FROM team_members)")
         self.db.x("UPDATE projects SET team_id=NULL WHERE team_id IS NOT NULL AND team_id NOT IN (SELECT id FROM teams)")

@@ -162,3 +162,36 @@ def test_project_ownership_transfer(client):
     custom = project(client, "my-domain")["id"]
     client.put(f"/v1/projects/{custom}", json={"team_id": team2})
     assert client.put(f"/v1/projects/{custom}", json={"owner_email": "viewer@example.com"}).status_code == 409
+
+
+def test_audit_log_records_who_did_what(client):
+    users(client, "editor@example.com", "lead@example.com")
+    team = client.post("/v1/teams", json={"name": "Команда"}).json()["id"]
+    client.post(f"/v1/teams/{team}/members", json={"email": "editor@example.com", "role": "editor"})
+    client.post(f"/v1/teams/{team}/members", json={"email": "later@example.com"})
+    pid = project(client, name="Проект А")["id"]
+    client.put(f"/v1/projects/{pid}", json={"team_id": team})
+    tid = target(client, pid, "http", name="Мой RAG", config={"url": "https://rag.example.com/ask", "headers": {"Authorization": "Bearer top-secret"}})["id"]
+    login(client, "editor@example.com")
+    rid = client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "demo_graph")["id"], "repeats": 2}).json()["id"]
+    wait(client, rid)
+    client.put(f"/v1/projects/{pid}", json={"settings": {"disabled_categories": ["causal"]}})
+    client.post(f"/v1/runs/{rid}/share", json={"enabled": True})
+    client.post(f"/v1/runs/{rid}/share", json={"enabled": True})          # повторное включение не плодит записей
+    client.delete(f"/v1/targets/{tid}")
+
+    events = client.get(f"/v1/projects/{pid}/events").json()
+    seen = [(e["user"], e["action"]) for e in reversed(events)]
+    assert seen == [("lead@example.com", "project.created"), ("lead@example.com", "project.shared"), ("lead@example.com", "target.created"),
+                    ("editor@example.com", "target.created"), ("editor@example.com", "run.started"), ("editor@example.com", "project.settings"),
+                    ("editor@example.com", "run.shared"), ("editor@example.com", "target.deleted")]
+    started = next(e for e in events if e["action"] == "run.started")
+    assert "×2" in started["detail"] and "top-secret" not in str(events)
+    team_log = [e["action"] for e in client.get(f"/v1/teams/{team}/events").json()]
+    assert {"team.member_added", "team.invited", "project.shared", "run.started"} <= set(team_log)
+    assert "project.created" not in team_log                              # проект был личным, когда создавался
+
+    client.cookies.clear()
+    register(client, "stranger@example.com")
+    assert client.get(f"/v1/projects/{pid}/events").status_code == 404
+    assert client.get(f"/v1/teams/{team}/events").status_code == 404

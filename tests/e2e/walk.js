@@ -15,6 +15,11 @@ let failed = 0;
   const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, e.message.split('\n').slice(0, 3).join(' | ')); await shot('fail-' + name.replace(/\W+/g, '-')); } };
 
   await step('landing', async () => { await page.goto(B + '/'); await page.waitForSelector('#caps .card'); await shot('01-landing'); });
+  await step('help page', async () => {
+    await page.goto(B + '/help'); await page.waitForSelector('#doc h2'); await page.waitForSelector('#toc a');
+    if ((await page.locator('#doc table').count()) < 5) throw new Error('в справке не отрисовались таблицы');
+    await shot('00-help'); await page.goto(B + '/');
+  });
   await step('quick start → report', async () => {
     await page.click('text=Попробовать без регистрации');
     await page.waitForSelector('.kpi.hero', { timeout: 20000 }); await shot('02-report');
@@ -46,7 +51,7 @@ let failed = 0;
   await step('project tabs', async () => {
     await page.click('.crumbs a >> nth=1'); await page.waitForSelector('text=История прогонов');
     pid = page.url().match(/#\/p\/(\w+)/)[1]; await shot('09-project-runs');
-    for (const [tab, sel] of [['suite', 'svg.graph'], ['targets', 'text=Добавить подключение'], ['settings', 'text=Расширение пакета'], ['integrate', 'text=Проверка в CI']]) {
+    for (const [tab, sel] of [['suite', 'svg.graph'], ['targets', 'text=Добавить подключение'], ['settings', 'text=Расширение пакета'], ['integrate', 'text=Проверка в CI'], ['history', 'text=Журнал действий']]) {
       await page.goto(`${B}/app#/p/${pid}/${tab}`); await page.waitForSelector(sel); await shot('10-project-' + tab);
     }
   });

@@ -95,6 +95,14 @@ MIGRATIONS = [
       team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, email TEXT NOT NULL,
       role TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (team_id, email));
     """,
+    # Журнал действий: кто и что сделал в проекте или команде.
+    """
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, user_id TEXT, user_email TEXT,
+      team_id TEXT, project_id TEXT, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+    CREATE INDEX IF NOT EXISTS events_by_project ON events(project_id, at);
+    CREATE INDEX IF NOT EXISTS events_by_team ON events(team_id, at);
+    """,
 ]
 
 

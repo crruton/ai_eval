@@ -12,6 +12,9 @@ traversal, neighbour intersection, set difference, aggregation with entity norma
 latest version, betweenness centrality).
 
 The requirements, user journeys, UI requirements and backlog live in [docs/](docs/) (in Russian).
+The user guide is built into the app at `/help` in both languages
+([English source](web/static/help/guide.en.md)); see also the [changelog](CHANGELOG.md) and the
+[architecture decision records](docs/adr/README.md) (in Russian).
 
 ## Run it
 

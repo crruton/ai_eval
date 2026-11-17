@@ -14,7 +14,8 @@ function shell(active) {
     h("a", { class: "brand", href: S.user ? "#/" : "/" }, h("img", { src: "/static/icon.svg", width: 22, height: 22, alt: "" }), "AI Eval"),
     S.user ? h("nav", { class: "nav", "aria-label": "Разделы" },
       [["#/", "Проекты", "projects"], ["#/packs", "Доменные пакеты", "packs"], ["#/account", "Аккаунт и API", "account"]]
-        .map(([href, label, id]) => h("a", { href, "aria-current": active === id ? "page" : null }, label))) : h("span", { class: "grow" }),
+        .map(([href, label, id]) => h("a", { href, "aria-current": active === id ? "page" : null }, label)),
+      h("a", { href: "/help", target: "_blank", rel: "noopener" }, "Справка")) : h("span", { class: "grow" }),
     S.user && S.user.is_guest ? h("a", { class: "btn sm", href: "#/account" }, "Гость · сохранить работу") : null,
     S.user && !S.user.is_guest ? h("span", { class: "small muted nowrap" }, S.user.email) : null,
     langToggle(), themeToggle(),
@@ -347,7 +348,7 @@ async function viewWizard(pid, stepArg) {
 // ------------------------------------------------------------------ проект
 async function viewProject(pid, tab = "runs") {
   let project = await api("/projects/" + pid);
-  const tabs = [["runs", "Прогоны"], ["suite", "Набор тестов"], ["targets", "Подключения"], ["settings", "Настройки домена"], ["integrate", "Интеграция"]];
+  const tabs = [["runs", "Прогоны"], ["suite", "Набор тестов"], ["targets", "Подключения"], ["settings", "Настройки домена"], ["integrate", "Интеграция"], ["history", "История"]];
   const body = h("div");
   const render = {
     async runs() {
@@ -458,6 +459,10 @@ async function viewProject(pid, tab = "runs") {
       body.append(settingsForm(project, { onSaved: (p) => { project = p; } }),
         h("div", { class: "card row spread", style: { marginTop: "22px" } }, h("div", {}, h("h3", {}, "Удалить проект"), h("div", { class: "hint" }, "Вместе с подключениями и всеми прогонами. Отменить нельзя.")),
           actionBtn("Удалить проект", "danger", () => confirmDo(`Удалить проект «${project.name}» со всеми прогонами?`, async () => { await api("/projects/" + pid, { method: "DELETE" }); go("#/"); }))));
+    },
+    async history() {
+      body.append(h("div", { class: "card pad0" }, h("div", { style: { padding: "12px" } }, h("h3", {}, "Журнал действий"),
+        h("div", { class: "hint" }, "Кто запускал прогоны, менял настройки и подключения. Хранится год.")), eventList(await api(`/projects/${pid}/events`))));
     },
     async integrate() {
       const targets = await api(`/projects/${pid}/targets`);
@@ -608,6 +613,22 @@ async function viewPack(id) {
 }
 
 // ----------------------------------------------------------------- аккаунт
+const ACTIONS = {
+  "project.created": "создал проект", "project.settings": "изменил настройки проекта", "project.shared": "открыл проект команде",
+  "project.unshared": "вернул проект в личные", "project.transferred": "передал проект", "project.deleted": "удалил проект",
+  "target.created": "добавил подключение", "target.updated": "изменил подключение", "target.deleted": "удалил подключение",
+  "corpus.pushed": "отправил корпус в RAG", "run.started": "запустил прогон", "run.uploaded": "загрузил ответы файлом",
+  "run.cancelled": "отменил прогон", "run.deleted": "удалил прогон", "run.shared": "открыл отчёт по ссылке", "run.unshared": "закрыл доступ к отчёту",
+  "team.member_added": "добавил участника", "team.member_removed": "убрал участника", "team.member_left": "вышел из команды",
+  "team.invited": "пригласил", "team.invite_revoked": "отозвал приглашение",
+};
+/** Журнал действий: кто, что и когда сделал. */
+function eventList(events) {
+  if (!events.length) return h("div", { class: "muted small" }, "Действий пока нет.");
+  return h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Когда"), h("th", {}, "Кто"), h("th", {}, "Действие"), h("th", {}, "Подробности"))),
+    h("tbody", {}, events.map((e) => h("tr", {}, h("td", { class: "nowrap" }, when(e.at)), h("td", {}, e.user), h("td", {}, ACTIONS[e.action] || e.action), h("td", { class: "small muted" }, e.detail))))));
+}
+
 /** Команды: общий доступ к проектам с ролями. */
 function teamsCard(teams) {
   const ROLE = { admin: "администратор", editor: "редактор", viewer: "наблюдатель" };
@@ -629,6 +650,8 @@ function teamsCard(teams) {
         t.invites.length ? h("ul", { class: "facts" }, t.invites.map((i) => h("li", { class: "row spread" },
           h("span", {}, i.email, " ", h("span", { class: "badge warn" }, "приглашён, ждём регистрации"), " ", h("span", { class: "badge" }, ROLE[i.role])),
           admin ? actionBtn("Отозвать приглашение", "sm", async () => { try { await api(`/teams/${t.id}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } }) : null))) : null,
+        h("details", { ontoggle: async (ev) => { if (ev.target.open && !ev.target.dataset.loaded) { ev.target.dataset.loaded = "1"; try { ev.target.append(eventList(await api(`/teams/${t.id}/events`))); } catch (e) { fail(e); } } } },
+          h("summary", { class: "small" }, "Журнал действий команды")),
         admin ? h("div", { class: "row" }, email, role, actionBtn("Добавить участника", "sm", async () => {
           try {
             const r = await api(`/teams/${t.id}/members`, { method: "POST", body: { email: email.value, role: role.value } });

@@ -20,6 +20,9 @@ RAG ошибается и что с этим делать.
 | [docs/03-ui-requirements.md](docs/03-ui-requirements.md) | Требования к интерфейсу и формам поставки |
 | [docs/04-backlog.md](docs/04-backlog.md) | Бэклог со статусами и следующими шагами |
 | [docs/05-production.md](docs/05-production.md) | Эксплуатация: запуск, копии, обновление, наблюдение, защита |
+| [docs/06-user-guide.md](docs/06-user-guide.md) | Справка для пользователей (открывается в приложении по `/help`) |
+| [docs/adr/](docs/adr/README.md) | Архитектурные решения: что выбрано и почему |
+| [CHANGELOG.md](CHANGELOG.md) | История изменений |
 
 ## Быстрый старт
 

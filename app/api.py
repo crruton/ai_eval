@@ -18,6 +18,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .config import Settings
 from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
 from .db import DB, dumps, loads, new_id, now
@@ -99,7 +100,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         extractor.stop()
         janitor.stop()
 
-    app = FastAPI(title="AI Eval", version="1.0", lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
+    app = FastAPI(title="AI Eval", version=__version__, lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
     app.state.db, app.state.runner, app.state.registry, app.state.cfg = db, runner, registry, cfg
     app.state.mailer, app.state.janitor, app.state.extractor = mailer, janitor, extractor
 
@@ -234,7 +235,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     @app.get("/healthz")
     def healthz():
-        return {"ok": True, "packs": sorted(registry.builtin), "pack_errors": registry.errors}
+        return {"ok": True, "version": __version__, "packs": sorted(registry.builtin), "pack_errors": registry.errors}
 
     @app.get("/readyz")
     def readyz():
@@ -521,6 +522,27 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(404, "Собственный пакет не найден")
         return {"ok": True}
 
+    # ---------------------------------------------------------------- журнал
+    def log_event(user, action: str, project=None, team_id: str | None = None, detail: str = "") -> None:
+        """Запись в журнал действий. Видна участникам проекта и команды; секретов в detail быть не должно."""
+        db.x("INSERT INTO events (at, user_id, user_email, team_id, project_id, action, detail) VALUES (?,?,?,?,?,?,?)",
+             now(), user["id"], user["email"] or "гость", team_id or (project["team_id"] if project else None),
+             project["id"] if project else None, action, str(detail)[:300])
+
+    def events_view(rows) -> list[dict]:
+        return [{"at": e["at"], "user": e["user_email"], "action": e["action"], "detail": e["detail"],
+                 "project_id": e["project_id"]} for e in rows]
+
+    @app.get("/v1/projects/{pid}/events")
+    def project_events(pid: str, user=User):
+        get_project(user, pid)
+        return events_view(db.q("SELECT * FROM events WHERE project_id=? ORDER BY id DESC LIMIT 200", pid))
+
+    @app.get("/v1/teams/{team_id}/events")
+    def team_events(team_id: str, user=User):
+        team_role(user, team_id)
+        return events_view(db.q("SELECT * FROM events WHERE team_id=? ORDER BY id DESC LIMIT 200", team_id))
+
     # ----------------------------------------------------------------- teams
     ROLES = ("admin", "editor", "viewer")
 
@@ -586,6 +608,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                                f"{user['email']} приглашает вас в команду «{team_name}» в AI Eval. Зарегистрируйтесь с этой почтой:\n"
                                f"{site()}/app#/login\n\n{user['email']} invites you to the team “{team_name}” in AI Eval. "
                                f"Sign up with this email address:\n{site()}/app#/login")
+            log_event(user, "team.invited", team_id=team_id, detail=f"{email} ({role})")
             return {**team_view(user, team_id), "invited": email, "mail_sent": sent}
         if db.one("SELECT COUNT(*) c FROM team_members WHERE team_id=?", team_id)["c"] >= 100:
             err(409, "Достигнут лимит участников команды (100)")
@@ -594,6 +617,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         if not admins(team_id):   # администратор понизил сам себя и остался последним
             db.x("UPDATE team_members SET role='admin' WHERE team_id=? AND user_id=?", team_id, user["id"])
             err(409, "В команде должен остаться хотя бы один администратор")
+        log_event(user, "team.member_added", team_id=team_id, detail=f"{other['email']} ({role})")
         return team_view(user, team_id)
 
     @app.delete("/v1/teams/{team_id}/members/{member_id}")
@@ -605,7 +629,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(404, "Участник не найден")
         if target_row["role"] == "admin" and admins(team_id) == 1:
             err(409, "Нельзя убрать последнего администратора — назначьте другого или удалите команду")
+        gone = db.one("SELECT email FROM users WHERE id=?", member_id)
         db.x("DELETE FROM team_members WHERE team_id=? AND user_id=?", team_id, member_id)
+        log_event(user, "team.member_left" if member_id == user["id"] else "team.member_removed", team_id=team_id,
+                  detail=gone["email"] if gone else "")
         # проекты ушедшего участника перестают быть командными: без него команда не должна ими распоряжаться
         db.x("UPDATE projects SET team_id=NULL WHERE team_id=? AND user_id=?", team_id, member_id)
         return {"ok": True, "left": member_id == user["id"], "role": role}
@@ -615,6 +642,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         team_role(user, team_id, admin=True)
         if not db.x("DELETE FROM team_invites WHERE team_id=? AND email=?", team_id, email.strip().lower()):
             err(404, "Приглашение не найдено")
+        log_event(user, "team.invite_revoked", team_id=team_id, detail=email.strip().lower())
         return {"ok": True}
 
     @app.delete("/v1/teams/{team_id}")
@@ -807,7 +835,9 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         pid = new_id()
         db.x("INSERT INTO projects (id, user_id, name, pack_id, settings, created_at) VALUES (?,?,?,?,?,?)",
              pid, user["id"], name, pack.id, dumps(settings), now())
-        return project_view(user, db.one("SELECT * FROM projects WHERE id=?", pid), full=True)
+        created = db.one("SELECT * FROM projects WHERE id=?", pid)
+        log_event(user, "project.created", created, detail=f"{name} · {pack.id}")
+        return project_view(user, created, full=True)
 
     @app.get("/v1/projects/{pid}")
     def read_project(pid: str, user=User):
@@ -856,6 +886,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             if not registry.get(project["pack_id"]):
                 err(409, "Проект на собственном пакете передать нельзя: пакет принадлежит вам")
             db.x("UPDATE projects SET user_id=? WHERE id=?", new_owner["id"], pid)
+            log_event(user, "project.transferred", project, detail=str(body["owner_email"]).strip().lower())
             return project_view(user, get_project(user, pid), full=True)
         if "team_id" in body:   # открыть проект команде или вернуть в личные — решает только создатель проекта
             team_id = str(body["team_id"] or "") or None
@@ -865,14 +896,21 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                                       team_id, user["id"]):
                 err(403, "Вы не состоите в этой команде или у вас роль наблюдателя")
             db.x("UPDATE projects SET team_id=? WHERE id=?", team_id, pid)
+            team_row = db.one("SELECT name FROM teams WHERE id=?", team_id) if team_id else None
+            log_event(user, "project.shared" if team_id else "project.unshared", project,
+                      team_id=team_id or project["team_id"], detail=team_row["name"] if team_row else "")
         db.x("UPDATE projects SET name=?, settings=?, overlay=?, overlay_text=? WHERE id=?",
              name, dumps(settings), dumps(overlay), dumps(text), pid)
+        if any(k in body for k in ("settings", "aliases_text", "triples_text", "name")):
+            log_event(user, "project.settings", project, detail=", ".join(sorted(k for k in ("settings", "aliases_text", "triples_text", "name") if k in body)))
         return project_view(user, get_project(user, pid), full=True)
 
     @app.delete("/v1/projects/{pid}")
     def delete_project(pid: str, user=User):
         get_project(user, pid, manage=True)
+        doomed = db.one("SELECT * FROM projects WHERE id=?", pid)
         db.x("DELETE FROM projects WHERE id=?", pid)
+        log_event(user, "project.deleted", doomed, detail=doomed["name"])
         return {"ok": True}
 
     @app.get("/v1/projects/{pid}/suite")
@@ -951,6 +989,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         name = str(body.get("name") or "").strip()[:120] or KINDS[kind]
         tid = new_id()
         db.x("INSERT INTO targets VALUES (?,?,?,?,?,?)", tid, pid, name, kind, dumps(config), now())
+        log_event(user, "target.created", db.one("SELECT * FROM projects WHERE id=?", pid), detail=f"{name} · {kind}")   # код типа, а не русское название: журнал читают на разных языках
         return target_view(db.one("SELECT * FROM targets WHERE id=?", tid))
 
     @app.put("/v1/targets/{tid}")
@@ -959,12 +998,14 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         config = target_config(t["kind"], body, loads(t["config"], {}))
         name = str(body.get("name") or t["name"]).strip()[:120] or t["name"]
         db.x("UPDATE targets SET name=?, config=? WHERE id=?", name, dumps(config), tid)
+        log_event(user, "target.updated", db.one("SELECT * FROM projects WHERE id=?", t["project_id"]), detail=name)
         return target_view(db.one("SELECT * FROM targets WHERE id=?", tid))
 
     @app.delete("/v1/targets/{tid}")
     def delete_target(tid: str, user=User):
-        get_target(user, tid)
+        t = get_target(user, tid)
         db.x("DELETE FROM targets WHERE id=?", tid)
+        log_event(user, "target.deleted", db.one("SELECT * FROM projects WHERE id=?", t["project_id"]), detail=t["name"])
         return {"ok": True}
 
     def probe(user, project, kind: str, config: dict) -> dict:
@@ -1001,7 +1042,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(413, "Корпус слишком большой для отправки — скачайте его файлом")
         conn = make_connector("http", loads(t["config"], {}), suite, box, cfg.allow_private_targets, cfg.max_response_bytes)
         try:
-            return {"ok": True, "documents": len(suite["documents"]), **conn.ingest(suite["documents"])}
+            sent = conn.ingest(suite["documents"])
+            log_event(user, "corpus.pushed", db.one("SELECT * FROM projects WHERE id=?", t["project_id"]),
+                      detail=f"{t['name']} · {sent['sent']}")
+            return {"ok": True, "documents": len(suite["documents"]), **sent}
         except ConnectorError as ex:
             err(502, str(ex))
         finally:
@@ -1092,6 +1136,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], target["id"], target["name"], target["kind"],
              "queued", len(suite["cases"]) * repeats, dumps(suite), now(), dumps(options), secret)
         runner.notify()
+        log_event(user, "run.started", project, detail=target["name"] + (f" ×{repeats}" if repeats > 1 else "")
+                  + (" + судья" if options.get("judge") else ""))
         return run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
 
     @app.post("/v1/projects/{pid}/runs/upload", status_code=201)
@@ -1133,6 +1179,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             rows.append(result_row(rid, case, reply, score_case(case, reply["answer"], reply["contexts"], suite["settings"], docs)))
         db.many(INSERT_RESULT, rows)
         finalize(db, rid, suite)
+        log_event(user, "run.uploaded", project, detail=name)
         out = run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
         out["upload"] = {"matched": len(answers) - unknown, "unknown_case_ids": unknown, "bad_lines": bad,
                          "missing": len(known) - (len(answers) - unknown)}
@@ -1183,12 +1230,14 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         if run["status"] not in ("queued", "running"):
             err(409, "Прогон уже завершён")
         db.x("UPDATE runs SET status='cancelled', finished_at=? WHERE id=?", now(), rid)
+        log_event(user, "run.cancelled", db.one("SELECT * FROM projects WHERE id=?", run["project_id"]), detail=run["target_name"])
         return run_view(db.one("SELECT * FROM runs WHERE id=?", rid))
 
     @app.delete("/v1/runs/{rid}")
     def delete_run(rid: str, user=User):
-        get_run(user, rid, write=True)
+        run = get_run(user, rid, write=True)
         db.x("DELETE FROM runs WHERE id=?", rid)
+        log_event(user, "run.deleted", db.one("SELECT * FROM projects WHERE id=?", run["project_id"]), detail=run["target_name"])
         return {"ok": True}
 
     @app.post("/v1/runs/{rid}/share")
@@ -1199,6 +1248,9 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         else:
             token = None
         db.x("UPDATE runs SET share_token=? WHERE id=?", token, rid)
+        if bool(token) != bool(run["share_token"]):
+            log_event(user, "run.shared" if token else "run.unshared", db.one("SELECT * FROM projects WHERE id=?", run["project_id"]),
+                      detail=run["target_name"])
         return {"share_token": token}
 
     @app.get("/v1/public/runs/{token}")
@@ -1263,6 +1315,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         @app.get("/embed/check", include_in_schema=False)
         def embed(token: str = ""):
             return page("embed.html")
+
+        @app.get("/help", include_in_schema=False)
+        def help_page():
+            return page("help.html")
 
         @app.get("/embed.js", include_in_schema=False)
         def embed_js():
