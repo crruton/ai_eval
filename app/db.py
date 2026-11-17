@@ -143,6 +143,11 @@ MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS payments_by_provider ON payments(provider_id);
         """,
     },
+    # 8: письмо об окончании тарифа отправлено для этого срока (paid_until), повтор — только после продления
+    {
+        "sqlite": "ALTER TABLE subscriptions ADD COLUMN reminded_for REAL",
+        "postgres": "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS reminded_for DOUBLE PRECISION",
+    },
 ]
 
 

@@ -105,8 +105,9 @@ class Extractor:
 class Janitor:
     """Раз в час убирает то, что не должно копиться: истёкшие сессии и токены, брошенные гостевые аккаунты."""
 
-    def __init__(self, db: DB, guest_ttl_days: int, run_timeout: int = 3600, run_retention_days: int = 0):
+    def __init__(self, db: DB, guest_ttl_days: int, run_timeout: int = 3600, run_retention_days: int = 0, hooks=None):
         self.db, self.guest_ttl, self.run_timeout = db, guest_ttl_days * 86400, run_timeout
+        self.hooks = hooks or {}   # имя → функция без аргументов, возвращает число; выполняется при каждой уборке
         self.run_retention = run_retention_days * 86400
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="janitor", daemon=True)
@@ -138,6 +139,8 @@ class Janitor:
         # прогон, зависший дольше допустимого (процесс убит посреди работы), возвращается в очередь
         out["stuck_runs"] = self.db.x("UPDATE runs SET status='queued', done=0 WHERE status='running' AND COALESCE(started_at, 0) < ?",
                                       t - self.run_timeout - 120)
+        for name, hook in self.hooks.items():
+            out[name] = hook()
         return out
 
     def _loop(self):

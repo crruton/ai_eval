@@ -131,7 +131,7 @@ If plans are enabled on the server, the menu has a **“Plan”** section: your 
 | Team | 7,990 ₽ a month or 79,900 ₽ a year per team | Everything in Pro for team projects, up to 10 members, 2000 team runs a day |
 | Enterprise | from 290,000 ₽ a year | Installed in your environment, no limits, support — on request |
 
-Pay by card, SBP or YooMoney on the YooKassa page; after paying you return to the “Plan” section. Plans are renewed manually, with no automatic charges; paying before the plan ends extends it. The Team plan is paid by a team admin — pick the team on the plan card. Runs in a paid team's projects count against the team, not your personal limit.
+Pay by card, SBP or YooMoney on the YooKassa page; after paying you return to the “Plan” section. Plans are renewed manually, with no automatic charges; paying before the plan ends extends it. You get an email 3 days before the plan ends, with a renewal link. After it ends, free plan limits apply — your projects and reports are kept. The Team plan is paid by a team admin — pick the team on the plan card. Runs in a paid team's projects count against the team, not your personal limit.
 
 When an action hits a plan limit, the error message has a “See plans” link.
 

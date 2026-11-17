@@ -85,9 +85,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout, judge_factory)
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
-    janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days)
     billing = Billing(db, cfg, lambda: cfg.public_url or "http://localhost:8080")
     mailer = Mailer(cfg)
+    janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days,
+                      hooks={"plan_reminders": lambda: billing.remind(mailer, cfg.public_url or "http://localhost:8080")})
     limiter = RateLimiter()               # общий лимит запросов к API: в памяти процесса
     shared_limiter = SharedRateLimiter(db)  # вход, регистрация, письма: общий на все процессы и экземпляры
     metrics: Counter = Counter()

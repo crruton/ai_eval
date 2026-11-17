@@ -237,3 +237,23 @@ def test_admin_grants_plans(tmp_path, monkeypatch, capsys):
         info = c.get("/v1/billing").json()
         assert info["plan"]["id"] == "pro" and info["teams"][0]["plan"] == "enterprise"
     assert admin.main(["grant-plan", "eng@example.com", "free", "0"]) == 0
+
+
+def test_plan_end_reminder_is_sent_once_per_paid_period(tmp_path, monkeypatch):
+    with make(tmp_path, monkeypatch) as c:
+        register(c)
+        team = c.post("/v1/teams", json={"name": "Альфа"}).json()["id"]
+        db, billing, mailer = c.app.state.db, c.app.state.billing, c.app.state.mailer
+        uid = c.get("/v1/auth/me").json()["id"]
+        billing.extend("user", uid, "pro", 2)                      # заканчивается через 2 дня
+        billing.extend("team", team, "team", 30)                   # через месяц — рано напоминать
+        assert c.app.state.janitor.sweep()["plan_reminders"] == 1
+        mail = mailer.outbox[-1]
+        assert mail["to"] == "eng@example.com" and "Про" in mail["body"] and "/app#/billing" in mail["body"]
+        assert c.app.state.janitor.sweep()["plan_reminders"] == 0   # второй раз за тот же срок — нет
+        db.x("UPDATE subscriptions SET paid_until=? WHERE owner_kind='team'", time.time() + DAY)
+        assert billing.remind(mailer, "https://e.example") == 1
+        assert "Альфа" in mailer.outbox[-1]["body"]                 # письмо администратору команды
+        billing.extend("user", uid, "pro", 1)                       # продление — новый срок
+        db.x("UPDATE subscriptions SET paid_until=? WHERE owner_kind='user'", time.time() + 2 * DAY)
+        assert billing.remind(mailer, "https://e.example") == 1

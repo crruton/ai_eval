@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import time
 import uuid
 from dataclasses import asdict, dataclass
 
@@ -164,6 +165,37 @@ class Billing:
     def view(self, kind: str, owner_id: str) -> dict:
         plan, until = self._active(kind, owner_id)
         return {"plan": (plan or PLANS["free"]).id if kind == "user" else (plan.id if plan else "free"), "paid_until": until}
+
+    def remind(self, mailer, site: str, days: int = 3) -> int:
+        """Письма о том, что тариф заканчивается через несколько дней. Одно письмо на оплаченный срок."""
+        if not self.enabled:
+            return 0
+        sent = 0
+        for s in self.db.q("SELECT * FROM subscriptions WHERE paid_until>? AND paid_until<=? AND plan<>'enterprise' "
+                           "AND (reminded_for IS NULL OR reminded_for<>paid_until)", now(), now() + days * DAY):
+            # отметка ставится до отправки одним UPDATE: из нескольких процессов письмо уйдёт один раз
+            if not self.db.x("UPDATE subscriptions SET reminded_for=paid_until WHERE owner_kind=? AND owner_id=? "
+                             "AND (reminded_for IS NULL OR reminded_for<>paid_until)", s["owner_kind"], s["owner_id"]):
+                continue
+            plan = PLANS.get(s["plan"])
+            if s["owner_kind"] == "user":
+                to = [r["email"] for r in self.db.q("SELECT email FROM users WHERE id=?", s["owner_id"])]
+                whose_ru, whose_en = "Ваш тариф", "Your plan"
+            else:
+                to = [r["email"] for r in self.db.q("SELECT u.email FROM team_members m JOIN users u ON u.id=m.user_id "
+                                                    "WHERE m.team_id=? AND m.role='admin'", s["owner_id"])]
+                team = self.db.one("SELECT name FROM teams WHERE id=?", s["owner_id"])
+                name = team["name"] if team else ""
+                whose_ru, whose_en = f"Тариф команды «{name}»", f"The plan of the team “{name}”"
+            until = time.strftime("%d.%m.%Y", time.localtime(s["paid_until"]))
+            for email in to:
+                mailer.send(email, "AI Eval: тариф скоро закончится / your plan ends soon",
+                            f"{whose_ru} «{plan.name if plan else s['plan']}» действует до {until}. Продлить: {site}/app#/billing\n"
+                            f"После окончания срока действуют лимиты бесплатного тарифа; проекты и отчёты сохранятся.\n\n"
+                            f"{whose_en} ({s['plan']}) is active until {until}. Renew: {site}/app#/billing\n"
+                            f"After that, free plan limits apply; your projects and reports are kept.")
+                sent += 1
+        return sent
 
     # ----------------------------------------------------------- оплата
     def checkout(self, user, plan_id: str, period: str, team_id: str | None) -> dict:
