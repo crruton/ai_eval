@@ -258,3 +258,64 @@ def test_api_answers_in_english_when_asked(client):
     leftovers = [line for line in md.splitlines() if re.search("[А-Яа-яЁё]", line)]
     assert leftovers == [], leftovers[:3]
     assert "| Графовый балл |" in client.get(f"/v1/runs/{rid}/export?format=md").text
+
+
+def test_suites_are_stored_compressed_and_old_rows_stay_readable(client, tmp_path, monkeypatch):
+    register(client)
+    pid = project(client, "industrial")["id"]
+    rid = wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": target(client, pid, "demo_graph")["id"]}).json()["id"])["id"]
+    db = client.app.state.db
+    row = db.one("SELECT typeof(suite) t, length(suite) n FROM runs WHERE id=?", rid)
+    assert row["t"] == "blob"
+    plain = len(db.one("SELECT suite FROM runs WHERE id=?", rid)["suite"])
+    from app.db import loads, dumps
+    suite = loads(db.one("SELECT suite FROM runs WHERE id=?", rid)["suite"])
+    assert len(dumps(suite).encode()) > 3 * plain                         # сжатие не меньше чем втрое
+    # прогон, записанный прежней версией текстом, читается как раньше
+    db.x("UPDATE runs SET suite=? WHERE id=?", dumps(suite), rid)
+    assert len(client.get(f"/v1/runs/{rid}/results").json()) == 31
+    # административная команда сжимает такие строки
+    from app import admin
+    monkeypatch.setenv("DATA_DIR", str(client.app.state.cfg.data_dir))
+    assert admin.main(["compact"]) == 0
+    assert db.one("SELECT typeof(suite) t FROM runs WHERE id=?", rid)["t"] == "blob"
+    assert len(client.get(f"/v1/runs/{rid}/results").json()) == 31
+
+
+def test_run_retention_keeps_shared_and_unfinished_runs(client):
+    register(client)
+    pid = project(client)["id"]
+    tid = target(client, pid, "demo_graph")["id"]
+    ids = [wait(client, client.post(f"/v1/projects/{pid}/runs", json={"target_id": tid, "limit": 1}).json()["id"])["id"] for _ in range(3)]
+    client.post(f"/v1/runs/{ids[1]}/share", json={"enabled": True})
+    db, janitor = client.app.state.db, client.app.state.janitor
+    db.x("UPDATE runs SET created_at=1")
+    db.x("UPDATE runs SET status='queued' WHERE id=?", ids[2])
+    assert janitor.sweep()["old_runs"] == 0                                   # по умолчанию храним всё
+    janitor.run_retention = 30 * 86400
+    assert janitor.sweep()["old_runs"] == 1
+    assert {r["id"] for r in db.q("SELECT id FROM runs")} == {ids[1], ids[2]}
+    assert db.one("SELECT COUNT(*) c FROM results WHERE run_id=?", ids[0])["c"] == 0
+
+
+def test_access_log_levels(client):
+    import logging
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    log = logging.getLogger("aieval.access")
+    log.addHandler(handler)
+    try:
+        cfg = client.app.state.cfg
+        client.get("/v1/meta")
+        client.get("/v1/auth/me")
+        assert len(records) == 2
+        cfg.access_log = "errors"
+        client.get("/v1/meta")
+        client.get("/v1/auth/me")                                              # 401 — пишется
+        assert len(records) == 3 and '"status": 401' in records[-1].getMessage()
+        cfg.access_log = "off"
+        client.get("/v1/auth/me")
+        assert len(records) == 3
+    finally:
+        log.removeHandler(handler)

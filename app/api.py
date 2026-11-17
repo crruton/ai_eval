@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .config import Settings
 from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
-from .db import DB, dumps, loads, new_id, now
+from .db import DB, dumps, dumps_z, loads, new_id, now
 from .generators import CATEGORIES
 from .i18n import english, wants_english
 from .jobs import Extractor, Janitor, file_text
@@ -82,7 +82,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout, judge_factory)
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
-    janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout)
+    janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days)
     mailer = Mailer(cfg)
     limiter = RateLimiter()
     metrics: Counter = Counter()
@@ -171,7 +171,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         elapsed = (time.perf_counter() - begun) * 1000
         metrics[f"requests_total|{resp.status_code // 100}xx"] += 1
         metrics["request_ms_sum"] += elapsed
-        if path.startswith("/v1/") or resp.status_code >= 400:
+        if cfg.access_log != "off" and (resp.status_code >= 400 or (cfg.access_log == "all" and path.startswith("/v1/"))):
             access_log.info(json.dumps({"rid": rid, "method": method, "path": path, "status": resp.status_code,
                                         "ms": round(elapsed, 1), "ip": client_ip(request)}))
         return resp
@@ -562,7 +562,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 "members": [{"user_id": m["id"], "email": m["email"], "role": m["role"], "me": m["id"] == user["id"]} for m in members],
                 "invites": [{"email": i["email"], "role": i["role"]} for i in
                             db.q("SELECT email, role FROM team_invites WHERE team_id=? ORDER BY created_at", team_id)],
-                "projects": db.one("SELECT COUNT(*) c FROM projects WHERE team_id=?", team_id)["c"]}
+                "projects": db.one("SELECT COUNT(*) c FROM projects WHERE team_id=?", team_id)["c"],
+                "runs_today": db.one("SELECT COUNT(*) c FROM runs r JOIN projects p ON p.id=r.project_id WHERE p.team_id=? AND r.created_at>?",
+                                     team_id, now() - 86400)["c"],
+                "runs_per_day": cfg.team_runs_per_day}
 
     def admins(team_id: str) -> int:
         return db.one("SELECT COUNT(*) c FROM team_members WHERE team_id=? AND role='admin'", team_id)["c"]
@@ -1087,12 +1090,17 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         get_project(user, p["id"], write=write)
         return r
 
-    def check_quota(user):
+    def check_quota(user, project=None):
         limit = cfg.guest_runs_per_day if user["is_guest"] else cfg.user_runs_per_day
         used = db.one("SELECT COUNT(*) c FROM runs WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"]
         if used >= limit:
             err(429, f"Дневной лимит прогонов исчерпан ({limit})" +
                 (". Зарегистрируйтесь, чтобы увеличить лимит" if user["is_guest"] else ""))
+        if project is not None and project["team_id"]:
+            team_used = db.one("SELECT COUNT(*) c FROM runs r JOIN projects p ON p.id=r.project_id "
+                               "WHERE p.team_id=? AND r.created_at>?", project["team_id"], now() - 86400)["c"]
+            if team_used >= cfg.team_runs_per_day:
+                err(429, f"Дневной лимит прогонов команды исчерпан ({cfg.team_runs_per_day})")
 
     def narrowed_suite(user, project, body: dict) -> dict:
         _, suite = build_suite(user, project)
@@ -1116,7 +1124,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         target = db.one("SELECT * FROM targets WHERE id=? AND project_id=?", str(body.get("target_id") or ""), pid)
         if not target:
             err(422, "Выберите подключение")
-        check_quota(user)
+        check_quota(user, project)
         suite = narrowed_suite(user, project, body)
         repeats = max(1, min(int(body.get("repeats") or 1), 5))
         options, secret = {"repeats": repeats, "pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}, None
@@ -1134,7 +1142,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         rid = new_id()
         db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, options, secret) "
              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], target["id"], target["name"], target["kind"],
-             "queued", len(suite["cases"]) * repeats, dumps(suite), now(), dumps(options), secret)
+             "queued", len(suite["cases"]) * repeats, dumps_z(suite), now(), dumps(options), secret)
         runner.notify()
         log_event(user, "run.started", project, detail=target["name"] + (f" ×{repeats}" if repeats > 1 else "")
                   + (" + судья" if options.get("judge") else ""))
@@ -1144,7 +1152,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     def upload_run(pid: str, body: dict = Body(...), user=User):
         """Офлайн-режим: ответы получены у пользователя, здесь только оценка."""
         project = get_project(user, pid, write=True)
-        check_quota(user)
+        check_quota(user, project)
         text = str(body.get("jsonl") or "")
         if len(text.encode()) > cfg.max_upload_bytes * 4:
             err(413, "Файл ответов слишком большой")
@@ -1168,7 +1176,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         name = str(body.get("name") or "").strip()[:120] or "Офлайн-выгрузка"
         db.x("INSERT INTO runs (id, project_id, user_id, target_id, target_name, target_kind, status, total, suite, created_at, started_at, options) "
              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rid, pid, user["id"], None, name, "upload", "running",
-             len(suite["cases"]), dumps(suite), now(), now(), dumps({"pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}))
+             len(suite["cases"]), dumps_z(suite), now(), now(), dumps({"pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}))
         rows = []
         for case in suite["cases"]:
             row = answers.get(case["id"])

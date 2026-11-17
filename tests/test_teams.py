@@ -195,3 +195,25 @@ def test_audit_log_records_who_did_what(client):
     register(client, "stranger@example.com")
     assert client.get(f"/v1/projects/{pid}/events").status_code == 404
     assert client.get(f"/v1/teams/{team}/events").status_code == 404
+
+
+def test_team_has_a_shared_daily_run_limit(client):
+    """Добавление участников не умножает лимит: прогоны по проектам команды считаются вместе."""
+    users(client, "one@example.com", "two@example.com", "lead@example.com")
+    team = client.post("/v1/teams", json={"name": "T"}).json()["id"]
+    for e in ("one@example.com", "two@example.com"):
+        client.post(f"/v1/teams/{team}/members", json={"email": e, "role": "editor"})
+    pid = project(client)["id"]
+    tid = target(client, pid, "demo_graph")["id"]
+    client.put(f"/v1/projects/{pid}", json={"team_id": team})
+    client.app.state.cfg.team_runs_per_day = 2
+    assert client.post(f"/v1/projects/{pid}/runs", json={"target_id": tid, "limit": 1}).status_code == 202
+    login(client, "one@example.com")
+    assert client.post(f"/v1/projects/{pid}/runs", json={"target_id": tid, "limit": 1}).status_code == 202
+    login(client, "two@example.com")
+    blocked = client.post(f"/v1/projects/{pid}/runs", json={"target_id": tid, "limit": 1}, headers={"Accept-Language": "en"})
+    assert blocked.status_code == 429 and blocked.json()["message"] == "The team's daily run limit has been reached (2)"
+    own = project(client)["id"]                                   # личные проекты под командный лимит не попадают
+    assert client.post(f"/v1/projects/{own}/runs", json={"target_id": target(client, own, "demo_graph")["id"], "limit": 1}).status_code == 202
+    card = client.get("/v1/teams").json()[0]
+    assert (card["runs_today"], card["runs_per_day"]) == (2, 2)

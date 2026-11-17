@@ -23,7 +23,7 @@ def all_cases_solvable(raw):
     for case in suite["cases"]:
         reply = demo.ask(case)
         score = score_case(case, reply["answer"], reply["contexts"], suite["settings"], docs)
-        assert score["passed"] and score["context_recall"] == 1.0, (case["question"], score)
+        assert score["passed"] and score["context_recall"] in (None, 1.0), (case["question"], score)   # у кейса отказа нет документов-опор
     return suite
 
 
@@ -195,3 +195,57 @@ def test_extraction_quality_is_measured_against_the_pack_graph(registry):
     assert baseline["reversed_edges"] == 0                    # а обратное имя связи (PART_OF вместо CONTAINS) ошибкой не считается
     empty = evaluate(registry.get("healthcare"))               # ничего не нашёл — это результат, а не ошибка
     assert empty["extracted_edges"] == 0 and empty["edge_recall"] == 0.0 and empty["cases_generated"] is None
+
+
+NETWORK_DOCS = [{"text": "Alpha Corp is located in Kazan. Beta Corp is located in Kazan.\n\nGamma Corp is located in Samara.\n\n"
+                         "Alpha Corp signed a partnership with Beta Corp.\n\n"
+                         "At the expo, Alpha Corp and Gamma Corp presented their products.\n\n"
+                         "Ivan reports to Olga. Petr reports to Olga. Anna reports to Olga."}]
+
+
+class NetworkModel:
+    """Модель, которая находит компании, города, подчинение и партнёрство."""
+
+    def complete(self, system, user, schema):
+        if schema is not PassageGraph:
+            raise RuntimeError("no design")       # формулировки — универсальные
+        rels = [("Alpha Corp", "LOCATED_IN", "Kazan"), ("Beta Corp", "LOCATED_IN", "Kazan"), ("Gamma Corp", "LOCATED_IN", "Samara"),
+                ("Alpha Corp", "PARTNERS_WITH", "Beta Corp"),
+                ("Ivan", "REPORTS_TO", "Olga"), ("Petr", "REPORTS_TO", "Olga"), ("Anna", "REPORTS_TO", "Olga")]
+        types = {"Alpha Corp": "Company", "Beta Corp": "Company", "Gamma Corp": "Company", "Kazan": "City", "Samara": "City",
+                 "Ivan": "Person", "Petr": "Person", "Anna": "Person", "Olga": "Person"}
+        import re
+        passages = {int(i): t for i, t in re.findall(r"\[(\d+)\] ([^\n]+)", user)}
+        where = lambda a, b: next(i for i, t in passages.items() if a in t and b in t)  # noqa: E731 — фрагмент, где сказан факт
+        return PassageGraph(entities=[Entity(name=n, type=t) for n, t in types.items()],
+                            relations=[Relation(subject=s, relation=r, object=o, passage=where(s, o)) for s, r, o in rels])
+
+
+def test_documents_yield_common_neighbour_false_link_and_centrality():
+    raw, stats = build_pack("Network", NETWORK_DOCS, llm=NetworkModel())
+    assert {"common_neighbor", "false_link", "centrality"} <= set(stats["categories"]), stats["categories"]
+    suite = all_cases_solvable(raw)
+    by_cat = {}
+    for c in suite["cases"]:
+        by_cat.setdefault(c["category"], []).append(c)
+    shared = {c["question"]: c["gold_answer"] for c in by_cat["common_neighbor"]}
+    assert "They are connected through Kazan." in shared.values() and "They are connected through Olga." in shared.values()
+    assert len(by_cat["common_neighbor"]) <= 8                     # не больше четырёх пар на шаблон
+    # псевдосвязь: Alpha и Gamma названы рядом, партнёрство у Alpha есть — но с Beta
+    false = by_cat["false_link"]
+    assert [c["question"] for c in false] == ["Do the documents confirm a “partners with” relation between “Alpha Corp” and “Gamma Corp”?"]
+    assert false[0]["gold_answer"].startswith("No:")
+    # центральность: из двух сетей выбрана та, где центр выражен сильнее
+    assert [c["gold_answer"].split(" (")[0] for c in by_cat["centrality"]] == ["Olga"]
+    assert sum(1 for g in raw["generators"] if g["kind"] == "centrality") == 1
+
+
+def test_pair_with_two_intermediaries_is_skipped_as_ambiguous():
+    from app.generators import gen_pair
+    from app.graph import KnowledgeGraph
+    kg = KnowledgeGraph()
+    for a, m in [("A", "X"), ("B", "X"), ("A", "Y"), ("B", "Y"), ("C", "Y")]:
+        kg.add_edge(a, "R", m)
+    cfg = {"id": "t", "path": ["R", "~R"], "symmetric": True, "question": "{a} {b}"}
+    assert {c["question"] for c in gen_pair(kg, cfg)} == {"A B", "A C", "B C"}
+    assert {c["question"] for c in gen_pair(kg, {**cfg, "unique_mid": True})} == {"A C", "B C"}   # A и B связаны и через X, и через Y

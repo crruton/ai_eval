@@ -103,6 +103,8 @@ After changing the extension, download the corpus again and refresh your RAG ind
 | Your own model | Air-gapped setups: an OpenAI-compatible server (Ollama, vLLM) |
 | Without a model | A smoke test only: recognises just explicit wording such as “is part of”, “leads” |
 
+Documents yield 12 of the 16 categories. “Hidden rule” needs a meaning-based verdict (for example “unsafe”), so it can only be defined in a hand-written pack. “False link” questions rely on the relation being absent from the documents: if extraction missed it, the gold answer is wrong — check such questions before saving the pack.
+
 Your key is used for that job only and deleted afterwards; the documents themselves are not kept after the build. With a model, the document text is sent to its provider.
 
 ## Teams
@@ -115,7 +117,7 @@ Your key is used for that job only and deleted afterwards; the documents themsel
 | Editor | Start runs, change settings and connections |
 | Viewer | Read reports and download the corpus |
 
-A project's owner can transfer it to another admin or editor. The “History” tab shows who did what in the project.
+A project's owner can transfer it to another admin or editor. The “History” tab shows who did what in the project. Team projects share a daily run limit — the team card shows how much of it has been used.
 
 ## Automated checks in CI
 

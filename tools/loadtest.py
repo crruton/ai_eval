@@ -6,6 +6,11 @@
 
     RATE_LIMIT_SCALE=1000 uvicorn app.main:app --port 8080      # на тестовом стенде, не в бою
     python tools/loadtest.py --url http://localhost:8080 --users 50 --runs 3
+
+Длительный прогон против RAG с настоящими задержками (сервис запускается с ALLOW_PRIVATE_TARGETS=true):
+
+    python tools/mock_rag.py --port 9100 &
+    python tools/loadtest.py --users 40 --duration 900 --rag-url http://127.0.0.1:9100/ask --report-every 60
 """
 from __future__ import annotations
 
@@ -41,12 +46,17 @@ class User:
             self.stats.append((time.perf_counter() - t) * 1000)
         return data
 
-    def journey(self, pack: str, runs: int, done: list):
+    def journey(self, pack: str, runs: int, done: list, rag_url: str = "", deadline: float = 0.0):
         try:
             self.call("/auth/register", {"email": f"load-{uuid.uuid4().hex[:12]}@example.com", "password": "load-test-password"})
             pid = self.call("/projects", {"pack_id": pack})["id"]
-            tid = self.call(f"/projects/{pid}/targets", {"kind": "demo_naive"})["id"]
-            for _ in range(runs):
+            target = {"kind": "http", "config": {"url": rag_url, "body": '{"question": "{{question}}"}', "answer_path": "answer",
+                                                 "contexts_path": "contexts", "concurrency": 4, "timeout": 10}} if rag_url \
+                else {"kind": "demo_naive"}
+            tid = self.call(f"/projects/{pid}/targets", target)["id"]
+            n = 0
+            while (time.time() < deadline) if deadline else (n < runs):
+                n += 1
                 started = time.perf_counter()
                 run = self.call(f"/projects/{pid}/runs", {"target_id": tid})
                 while run["status"] in ("queued", "running"):
@@ -70,12 +80,25 @@ def main() -> int:
     p.add_argument("--users", type=int, default=20)
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--pack", default="industrial")
+    p.add_argument("--rag-url", default="", help="адрес RAG для HTTP-подключения; по умолчанию встроенный демо-RAG")
+    p.add_argument("--duration", type=int, default=0, help="длительность в секундах; пользователи гоняют прогоны по кругу")
+    p.add_argument("--report-every", type=int, default=0, help="печатать промежуточные показатели каждые N секунд")
     a = p.parse_args()
     stats, errors, done = [], [], []
-    threads = [threading.Thread(target=User(a.url.rstrip("/"), stats, errors).journey, args=(a.pack, a.runs, done)) for _ in range(a.users)]
+    deadline = time.time() + a.duration if a.duration else 0.0
+    threads = [threading.Thread(target=User(a.url.rstrip("/"), stats, errors).journey, args=(a.pack, a.runs, done, a.rag_url, deadline))
+               for _ in range(a.users)]
     began = time.perf_counter()
     for t in threads:
         t.start()
+    seen_req, seen_done = 0, 0
+    while any(t.is_alive() for t in threads):
+        time.sleep(a.report_every or 1)
+        if a.report_every:
+            window, seen_req = stats[seen_req:], len(stats)
+            runs_now, seen_done = len(done) - seen_done, len(done)
+            print(f"[{time.perf_counter() - began:6.0f}s] req {len(window):6d}  p95 {pct(window, 0.95):6.0f} ms  "
+                  f"runs {runs_now:4d}  total runs {len(done):5d}  errors {len(errors)}", flush=True)
     for t in threads:
         t.join()
     wall = time.perf_counter() - began

@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zlib
 from pathlib import Path
 
 SCHEMA = """
@@ -203,5 +204,15 @@ def dumps(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
-def loads(text: str | None, default=None):
-    return json.loads(text) if text else default
+def dumps_z(obj) -> bytes:
+    """JSON со сжатием — для больших редко читаемых значений (набор кейсов прогона). Хранится как BLOB."""
+    return zlib.compress(dumps(obj).encode(), 6)
+
+
+def loads(text: str | bytes | None, default=None):
+    """Читает и обычный JSON-текст, и сжатый dumps_z: старые строки базы остаются читаемыми без миграции."""
+    if not text:
+        return default
+    if isinstance(text, (bytes, memoryview)):
+        return json.loads(zlib.decompress(bytes(text)))
+    return json.loads(text)

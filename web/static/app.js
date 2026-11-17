@@ -643,7 +643,8 @@ function teamsCard(teams) {
       const role = h("select", { style: { width: "auto" }, "aria-label": "Роль" }, Object.entries(ROLE).filter(([k]) => k !== "admin").concat([["admin", ROLE.admin]]).map(([k, v]) => h("option", { value: k }, v)));
       const admin = t.role === "admin";
       return h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "12px" } },
-        h("div", { class: "row spread" }, h("div", { class: "row" }, h("strong", {}, t.name), h("span", { class: "badge" }, ROLE[t.role]), h("span", { class: "small muted" }, plural(t.projects, "проект", "проекта", "проектов"))),
+        h("div", { class: "row spread" }, h("div", { class: "row" }, h("strong", {}, t.name), h("span", { class: "badge" }, ROLE[t.role]), h("span", { class: "small muted" }, plural(t.projects, "проект", "проекта", "проектов")),
+          h("span", { class: "small muted", title: "Общий лимит прогонов по проектам команды за сутки" }, `прогонов за сутки: ${t.runs_today} из ${t.runs_per_day}`)),
           admin ? actionBtn("Удалить команду", "sm danger", () => confirmDo(`Удалить команду «${t.name}»? Проекты останутся у своих создателей, но перестанут быть общими.`, async () => { try { await api("/teams/" + t.id, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null),
         h("ul", { class: "facts" }, t.members.map((m) => h("li", { class: "row spread" }, h("span", {}, m.email, " ", h("span", { class: "badge" }, ROLE[m.role]), m.me ? h("span", { class: "small muted" }, " это вы") : null),
           admin || m.me ? actionBtn(m.me ? "Выйти из команды" : "Убрать", "sm", () => confirmDo(m.me ? `Выйти из команды «${t.name}»? Доступ к её проектам пропадёт.` : `Убрать ${m.email} из команды?`, async () => { try { await api(`/teams/${t.id}/members/${m.user_id}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null))),

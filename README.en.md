@@ -85,8 +85,8 @@ settings, viewers only read reports.
 
 “Domain packs” → “Build a pack from your own documents”. Upload PDF, DOCX or text: the service
 splits it into passages, extracts entities and relations, builds the graph and writes the case
-generators itself (chains, hierarchies, directionality, aggregation, negation, versions over
-time). You can review and edit the pack before saving. Gold answers are still computed from the
+generators itself — 12 of the 16 categories, from chains and hierarchies to false links, centrality,
+abstention and injection). You can review and edit the pack before saving. Gold answers are still computed from the
 graph. Extraction runs with Claude (the service's `ANTHROPIC_API_KEY` or the user's own key),
 with a local OpenAI-compatible model (Ollama, vLLM), or with a no-model rule baseline.
 

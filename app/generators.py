@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+from collections import Counter
 from itertools import combinations
 
 from .graph import Edge, KnowledgeGraph, Path, Step
@@ -290,7 +291,12 @@ def gen_pair(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
     order = {k: i for i, k in enumerate(kg.nodes)}
     if expect == "linked":
         for a in _starts(kg, cfg, "a"):
-            for p in kg.traverse(a, steps):
+            paths = kg.traverse(a, steps)
+            if cfg.get("unique_mid"):
+                # пара, связанная сразу через несколько посредников, даёт неоднозначный эталон — пропускаем
+                ends = Counter(p.end for p in paths)
+                paths = [p for p in paths if ends[p.end] == 1]
+            for p in paths:
                 b = p.end
                 if cfg.get("b_type") and kg.nodes[b].type != cfg["b_type"]:
                     continue
@@ -315,7 +321,11 @@ def gen_pair(kg: KnowledgeGraph, cfg: dict) -> list[dict]:
                     "subgraph": _subgraph(kg, roles, p.edges),
                 })
     elif expect == "absent":
-        for doc_id, mentions in (cfg.get("_comentions") or {}).items():
+        # Пары берутся либо явным списком [a, b, документ] (так их задаёт извлечение из документов),
+        # либо из документов с совместными упоминаниями (ручные пакеты)
+        candidates = [(str(d), [str(a), str(b)]) for a, b, d in cfg["pairs"]] if cfg.get("pairs") \
+            else list((cfg.get("_comentions") or {}).items())
+        for doc_id, mentions in candidates:
             for a, b in combinations(mentions, 2):
                 if a not in kg.nodes or b not in kg.nodes:
                     continue
@@ -628,7 +638,10 @@ def generate(kg: KnowledgeGraph, generators: list[dict], settings: dict,
         if fn is None:
             raise GeneratorError(f"неизвестный вид генератора: {kind!r}")
         cfg = dict(cfg, _comentions=comentions or {})
-        for case in fn(kg, cfg):
+        found = fn(kg, cfg)
+        if cfg.get("limit"):   # общий потолок кейсов одного генератора
+            found = found[:int(cfg["limit"])]
+        for case in found:
             if case["hops"] > max_hops or case["id"] in seen_ids:
                 continue
             seen_ids.add(case["id"])

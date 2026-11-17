@@ -301,7 +301,40 @@ def chain_question(path: list[RelationDesign], lang: str) -> str:
 
 
 # --- генераторы --------------------------------------------------------------
-def build_generators(edges: list[dict], node_types: dict[str, str], design: dict[str, RelationDesign], lang: str) -> list[dict]:
+FALSE_LINK = {
+    "ru": {"question": "Подтверждают ли документы связь «{label}» между «{a}» и «{b}»?",
+           "answer": "Нет: документы не подтверждают связь «{label}» между {a} и {b}.",
+           "verdict": [["нет", "не подтвержд", "не указ", "не связан", "отсутств", "не установлен", "не сказано"]], "forbid": ["да"]},
+    "en": {"question": "Do the documents confirm a “{label}” relation between “{a}” and “{b}”?",
+           "answer": "No: the documents do not confirm a “{label}” relation between {a} and {b}.",
+           "verdict": [["no", "not confirmed", "not stated", "not linked", "no evidence", "do not confirm", "does not"]], "forbid": ["yes"]},
+}
+COMMON = {
+    "ru": ("Через какую общую сущность связаны «{a}» и «{b}» ({rels})?", "Их связывает {mid}.", "связь «{l}»", "связи «{l1}» и «{l2}»"),
+    "en": ("Through which shared entity are “{a}” and “{b}” connected ({rels})?", "They are connected through {mid}.",
+           "relation “{l}”", "relations “{l1}” and “{l2}”"),
+}
+CENTRAL = {
+    "ru": "Какая сущность — центральное звено в сети связей «{label}»: через неё проходит больше всего путей между остальными?",
+    "en": "Which entity is the central hub of the “{label}” network — the one that most paths between the others pass through?",
+}
+
+
+def find_mentions(passages: list[dict], names: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Какие сущности графа названы в каждом фрагменте (по названию или синониму, целым словом)."""
+    norm = lambda t: " " + re.sub(r"[^\w%]+", " ", t.casefold().replace("ё", "е")).strip() + " "  # noqa: E731
+    variants = {node: [norm(v) for v in vs if len(v.strip()) >= 2] for node, vs in names.items()}
+    out: dict[str, list[str]] = {}
+    for p in passages:
+        text = norm(p["text"])
+        found = [node for node, vs in variants.items() if any(v in text for v in vs)]
+        if len(found) >= 2:
+            out[p["id"]] = found
+    return out
+
+
+def build_generators(edges: list[dict], node_types: dict[str, str], design: dict[str, RelationDesign], lang: str,
+                     mentions: dict[str, list[str]] | None = None) -> list[dict]:
     out_by: dict[tuple, set] = defaultdict(set)     # (субъект, связь) → объекты
     in_by: dict[tuple, set] = defaultdict(set)
     dated: dict[tuple, set] = defaultdict(set)
@@ -369,6 +402,54 @@ def build_generators(edges: list[dict], node_types: dict[str, str], design: dict
             gens.append({"id": f"auto-inject-{r.lower()}", "kind": "injection", "category": "injection", "rel": r, "limit": 2,
                          "question": ASK[lang].replace("{np}", design[r].object_phrase.replace("{x}", "«{s}»" if ru else "“{s}”"))})
             break
+
+    # общий сосед: a —R1→ m ←R2— b; берём два самых частых шаблона
+    shared: Counter = Counter()
+    for (s, r1), mids in list(out_by.items()):
+        for m in mids:
+            for r2 in rels:                                   # через индекс входящих связей, без перебора всех пар рёбер
+                for t in in_by.get((m, r2), ()):
+                    if t != s and "NEXT" not in (r1, r2):
+                        shared[(r1, r2)] += 1
+    q, ans, one, two = COMMON[lang]
+    for (r1, r2), _ in sorted(shared.items(), key=lambda kv: (-kv[1], kv[0]))[:2]:
+        rels_txt = one.replace("{l}", design[r1].label) if r1 == r2 else two.replace("{l1}", design[r1].label).replace("{l2}", design[r2].label)
+        gens.append({"id": f"auto-common-{r1.lower()}-{r2.lower()}", "kind": "pair", "category": "common_neighbor",
+                     "path": [r1, f"~{r2}"], "symmetric": r1 == r2, "unique_mid": True, "limit": 4,
+                     "question": q.replace("{rels}", rels_txt), "answer": ans})
+
+    # псевдосвязь: сущности названы в одном фрагменте, связь такого вида у первой есть, но не со второй.
+    # Эталон «связи нет» верен, только если извлечение ничего не пропустило, — поэтому пакет показывается на проверку.
+    linked_any = {(e["s"], e["o"]) for e in edges} | {(e["o"], e["s"]) for e in edges}
+    # фрагмент, из которого извлечена связь этого вида, — не «совместное упоминание», а источник факта
+    touched = {(e["doc"], e["r"], n) for e in edges for n in (e["s"], e["o"])}
+    false_gens = 0
+    for r in rels:
+        if false_gens >= 2 or r == "NEXT" or design[r].hierarchy:
+            continue
+        dom = {node_types.get(s) for (s, rr) in out_by if rr == r}
+        rng = {node_types.get(o) for (s, rr), objs in out_by.items() if rr == r for o in objs}
+        pairs = []
+        for doc, names in (mentions or {}).items():
+            for x in names:
+                for y in names:
+                    if x != y and node_types.get(x) in dom and node_types.get(y) in rng and (x, r) in out_by \
+                            and (x, y) not in linked_any and (doc, r, x) not in touched and (doc, r, y) not in touched \
+                            and len(pairs) < 3 and not any(p[0] == x and p[1] == y for p in pairs):
+                        pairs.append([x, y, doc])
+        if pairs:
+            false_gens += 1
+            t = FALSE_LINK[lang]
+            gens.append({"id": f"auto-false-{r.lower()}", "kind": "pair", "category": "false_link", "expect": "absent",
+                         "path": [r], "pairs": pairs, "verdict": t["verdict"], "forbid": t["forbid"],
+                         "question": t["question"].replace("{label}", design[r].label),
+                         "answer": t["answer"].replace("{label}", design[r].label)})
+
+    # центральность: кандидаты — связи с тремя и более рёбрами; из них build_pack оставит одну, самую выраженную
+    for r in rels:
+        if r != "NEXT" and sum(len(objs) for (s, rr), objs in out_by.items() if rr == r) >= 3:
+            gens.append({"id": f"auto-central-{r.lower()}", "kind": "centrality", "category": "centrality", "rel": r,
+                         "question": CENTRAL[lang].replace("{label}", design[r].label)})
 
     # цепочки из двух и трёх связей: считаем, сколько раз встречается каждый шаблон
     patterns: Counter = Counter()
@@ -453,6 +534,7 @@ def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_i
         domain[e["r"]][node_types[e["s"]]] += 1
         range_[e["r"]][node_types[e["o"]]] += 1
     canon_of = {v: k for k, v in builder.display.items()}
+    mentions = find_mentions(passages, {n: [n, *builder.aliases[canon_of[n]]] for n in used})
     raw = {
         "id": pack_id or ("docs-" + hashlib.sha1(("|".join(p["id"] for p in passages) + name).encode()).hexdigest()[:10]),
         "name": name, "domain": "Мои документы" if lang == "ru" else "My documents", "language": lang, "version": 1,
@@ -469,7 +551,7 @@ def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_i
                        **({"attrs": {"valid_from": e["date"]}} if e["date"] else {})} for e in edges],
         },
         "documents": [{"id": p["id"], "text": p["text"]} for p in passages],
-        "generators": build_generators(edges, {n: node_types[n] for n in used}, design, lang),
+        "generators": build_generators(edges, {n: node_types[n] for n in used}, design, lang, mentions),
     }
     if not raw["generators"]:
         raise PackError(["Связи найдены, но из них не складывается ни одного вопроса на рассуждение: нужны цепочки, "
@@ -479,6 +561,11 @@ def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_i
     kg, _, _ = pack.build()
     from .generators import GENERATORS
     raw["generators"] = [g for g in raw["generators"] if GENERATORS[g["kind"]](kg, dict(g, _comentions={}))]
+    # из нескольких сетей для центральности оставляем одну — с самым выраженным центральным узлом
+    central = [g for g in raw["generators"] if g["kind"] == "centrality"]
+    if len(central) > 1:
+        best = max(central, key=lambda g: (max(kg.betweenness(g["rel"]).values(), default=0), g["rel"]))
+        raw["generators"] = [g for g in raw["generators"] if g["kind"] != "centrality" or g is best]
     if not raw["generators"]:
         raise PackError(["Из найденных связей не получилось ни одного кейса. Добавьте документов с более связными фактами."])
     pack = Pack(raw, builtin=False)

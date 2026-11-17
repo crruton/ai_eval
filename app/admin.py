@@ -7,16 +7,18 @@
     delete-user EMAIL         удалить аккаунт со всеми данными
     backup PATH               согласованная копия базы без остановки сервиса
     sweep                     убрать истёкшие сессии и брошенные гостевые аккаунты
+    compact                   сжать наборы кейсов в старых прогонах и вернуть место на диске (VACUUM)
     check-config              проверить настройки для ENV=production
 """
 from __future__ import annotations
 
 import getpass
+import os
 import sys
 import time
 
 from .config import Settings
-from .db import DB
+from .db import DB, dumps_z, loads
 from .jobs import Janitor
 from .security import hash_password
 
@@ -31,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
             print("  -", p)
         print("OK: настройки годятся для production" if not problems else f"Проблем: {len(problems)}")
         return 1 if problems else 0
-    if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep"):
+    if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep", "compact"):
         print(__doc__)
         return 2
     db = DB(cfg.db_path)
@@ -56,7 +58,14 @@ def main(argv: list[str] | None = None) -> int:
         db.backup(args[1])
         print("Копия сохранена:", args[1])
     elif cmd == "sweep":
-        print(Janitor(db, cfg.guest_ttl_days).sweep())
+        print(Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days).sweep())
+    elif cmd == "compact":
+        before = os.path.getsize(cfg.db_path)
+        rows = db.q("SELECT id, suite FROM runs WHERE typeof(suite)='text'")
+        for r in rows:
+            db.x("UPDATE runs SET suite=? WHERE id=?", dumps_z(loads(r["suite"])), r["id"])
+        db.x("VACUUM")
+        print(f"Сжато прогонов: {len(rows)}; размер базы: {before / 1048576:.1f} → {os.path.getsize(cfg.db_path) / 1048576:.1f} МБ")
     else:
         user = db.one("SELECT * FROM users WHERE email=?", args[1].strip().lower())
         if not user:

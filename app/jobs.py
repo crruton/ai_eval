@@ -101,8 +101,9 @@ class Extractor:
 class Janitor:
     """Раз в час убирает то, что не должно копиться: истёкшие сессии и токены, брошенные гостевые аккаунты."""
 
-    def __init__(self, db: DB, guest_ttl_days: int, run_timeout: int = 3600):
+    def __init__(self, db: DB, guest_ttl_days: int, run_timeout: int = 3600, run_retention_days: int = 0):
         self.db, self.guest_ttl, self.run_timeout = db, guest_ttl_days * 86400, run_timeout
+        self.run_retention = run_retention_days * 86400
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="janitor", daemon=True)
 
@@ -120,6 +121,9 @@ class Janitor:
             # гость считается брошенным, если давно не заходил; его проекты и прогоны удаляются каскадом
             "guests": self.db.x("DELETE FROM users WHERE is_guest=1 AND COALESCE(last_seen_at, created_at)<?", t - self.guest_ttl),
             "extractions": self.db.x("DELETE FROM extractions WHERE finished_at IS NOT NULL AND finished_at<?", t - 30 * 86400),
+            # срок хранения прогонов задаёт оператор; незавершённые и опубликованные по ссылке не трогаем
+            "old_runs": self.db.x("DELETE FROM runs WHERE ? > 0 AND created_at < ? AND status IN ('done','failed','cancelled') "
+                                  "AND share_token IS NULL", self.run_retention, t - self.run_retention) if self.run_retention else 0,
             "events": self.db.x("DELETE FROM events WHERE at<?", t - 365 * 86400),   # журнал действий хранится год
         }
         self.db.x("DELETE FROM teams WHERE id NOT IN (SELECT team_id FROM team_members)")

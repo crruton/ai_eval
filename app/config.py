@@ -30,6 +30,8 @@ class Settings:
         self.session_days = int(env("SESSION_DAYS", "30"))
         self.guest_runs_per_day = int(env("GUEST_RUNS_PER_DAY", "10"))
         self.user_runs_per_day = int(env("USER_RUNS_PER_DAY", "200"))
+        # Общий дневной лимит прогонов по проектам команды: иначе добавление участников умножало бы лимит
+        self.team_runs_per_day = int(env("TEAM_RUNS_PER_DAY", "1000"))
         self.guest_projects = int(env("GUEST_PROJECTS", "3"))
         self.user_projects = int(env("USER_PROJECTS", "50"))
         self.max_upload_bytes = int(env("MAX_UPLOAD_BYTES", str(2 * 1024 * 1024)))
@@ -40,6 +42,10 @@ class Settings:
         self.trust_proxy = _bool("TRUST_PROXY", False)          # брать IP клиента из X-Forwarded-For
         # Множитель всех ограничений частоты: поднимайте за общим NAT или для нагрузочного теста
         self.rate_limit_scale = float(env("RATE_LIMIT_SCALE", "1"))
+        # Журнал запросов: all — все запросы к API, errors — только ответы с ошибкой (4xx/5xx), off — выключен
+        self.access_log = env("ACCESS_LOG", "all").lower()
+        # Через сколько дней прогоны удаляются вместе с результатами; 0 — хранить всегда
+        self.run_retention_days = int(env("RUN_RETENTION_DAYS", "0"))
         self.max_body_bytes = int(env("MAX_BODY_BYTES", str(12 * 1024 * 1024)))
         self.metrics_token = env("METRICS_TOKEN", "")
         self.run_timeout = int(env("RUN_TIMEOUT_SECONDS", "3600"))

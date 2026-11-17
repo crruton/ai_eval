@@ -11,6 +11,10 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "Общий лимит прогонов по проектам команды за сутки": "Shared daily run limit across the team's projects",
+ "прогонов за сутки: {} из {}": "runs today: {} of {}",
+ "Дневной лимит прогонов команды исчерпан ({})": "The team's daily run limit has been reached ({})",
+
  "Справка": "Help",
  "AI Eval — справка": "AI Eval — help",
  "Содержание": "Contents",
