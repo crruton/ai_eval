@@ -56,11 +56,22 @@ jobs:
       - name: Smoke test — the executable starts and completes a demo run
         shell: bash
         run: deploy/smoke.sh dist/${{ matrix.file }}
-      - uses: actions/upload-artifact@v4
+      - name: Upload the executable
+        id: upload
+        uses: actions/upload-artifact@v4
+        # Для релиза файл обязателен; для обычных сборок нехватка квоты хранилища не должна
+        # перечёркивать проверку: exe собран и прошёл демо-прогон.
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.file }}
           if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 30 || 7 }}
+      - name: Report a skipped upload
+        if: steps.upload.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::Исполняемый файл собран и проверен, но не загружен — вероятно, исчерпана квота хранилища артефактов GitHub."
 
   build-macos:
     # Раннеры macOS доступны не всегда: собираем только по ручному запуску и для релизов,
@@ -78,7 +89,7 @@ jobs:
       - run: pyinstaller --noconfirm deploy/aieval.spec
       - run: deploy/smoke.sh dist/aieval
       - uses: actions/upload-artifact@v4
-        with: {name: aieval-macos, path: dist/aieval, if-no-files-found: error}
+        with: {name: aieval-macos, path: dist/aieval, if-no-files-found: error, retention-days: 30}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') && !cancelled()

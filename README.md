@@ -40,7 +40,7 @@ uvicorn app.main:app --port 8080
 ### Три способа запуска
 
 **1. Исполняемый файл (Windows, Linux, macOS).** Скачайте `aieval.exe` из
-[сборок GitHub Actions](../../actions/workflows/build-app.yml) (артефакт `aieval-windows`)
+[сборок GitHub Actions](../../actions/workflows/build-app.yml) (артефакт `aieval-windows`, хранится 7 дней)
 или со страницы релиза и запустите двойным щелчком. Приложение поднимет сервер на этом
 компьютере, выберет свободный порт и откроет браузер. Python ставить не нужно.
 

@@ -19,7 +19,7 @@ The user guide is built into the app at `/help` in both languages
 ## Run it
 
 **Executable (Windows, Linux, macOS).** Download `aieval.exe` from the
-[GitHub Actions builds](../../actions/workflows/build-app.yml) (artifact `aieval-windows`) or
+[GitHub Actions builds](../../actions/workflows/build-app.yml) (artifact `aieval-windows`, kept for 7 days) or
 from a release and start it. It runs the server on this computer, picks a free port and opens
 the browser. No Python needed. Options: `--port`, `--data-dir`, `--no-browser`.
 
