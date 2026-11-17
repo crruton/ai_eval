@@ -89,6 +89,12 @@ MIGRATIONS = [
     ALTER TABLE projects ADD COLUMN team_id TEXT;
     CREATE INDEX IF NOT EXISTS projects_by_team ON projects(team_id);
     """,
+    # Приглашения в команду для тех, кто ещё не зарегистрирован: срабатывают при регистрации с этой почтой.
+    """
+    CREATE TABLE IF NOT EXISTS team_invites (
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, email TEXT NOT NULL,
+      role TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (team_id, email));
+    """,
 ]
 
 
@@ -101,22 +107,35 @@ class DB:
         self._lock = threading.Lock()  # SQLite пишет по одному: сериализуем записи сами
         with self._lock:
             # Несколько процессов могут стартовать одновременно: схему меняет тот, кто первым взял
-            # исключительную блокировку, остальные дождутся и увидят уже обновлённую версию.
-            self.conn.execute("BEGIN EXCLUSIVE")
-            try:
-                for statement in (s.strip() for s in SCHEMA.split(";")):
+            # исключительную блокировку. SQLite при встречной блокировке может ответить «locked» сразу,
+            # не дожидаясь таймаута, поэтому попытка повторяется.
+            for attempt in range(120):
+                try:
+                    self._migrate()
+                    break
+                except sqlite3.OperationalError as ex:
+                    if "locked" not in str(ex) and "busy" not in str(ex) or attempt == 119:
+                        raise
+                    time.sleep(0.25)
+
+    def _migrate(self) -> None:
+        conn = self.conn
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            for statement in (s.strip() for s in SCHEMA.split(";")):
+                if statement:
+                    conn.execute(statement)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            for number, script in enumerate(MIGRATIONS[version:], version + 1):
+                for statement in (s.strip() for s in script.split(";")):
                     if statement:
-                        self.conn.execute(statement)
-                version = self.conn.execute("PRAGMA user_version").fetchone()[0]
-                for number, script in enumerate(MIGRATIONS[version:], version + 1):
-                    for statement in (s.strip() for s in script.split(";")):
-                        if statement:
-                            self.conn.execute(statement)
-                    self.conn.execute(f"PRAGMA user_version={number}")
-                self.conn.execute("COMMIT")
-            except BaseException:
-                self.conn.execute("ROLLBACK")
-                raise
+                        conn.execute(statement)
+                conn.execute(f"PRAGMA user_version={number}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -124,7 +143,14 @@ class DB:
         if c is None:
             c = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
             c.row_factory = sqlite3.Row
-            c.execute("PRAGMA journal_mode=WAL")
+            for attempt in range(120):   # переключение журнала тоже может упереться в чужую блокировку
+                try:
+                    c.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError:
+                    if attempt == 119:
+                        raise
+                    time.sleep(0.25)
             c.execute("PRAGMA foreign_keys=ON")
             self._local.conn = c
         return c

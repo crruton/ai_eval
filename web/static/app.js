@@ -441,8 +441,17 @@ async function viewProject(pid, tab = "runs") {
         body.append(h("div", { class: "card row spread", style: { marginBottom: "14px" } },
           h("div", {}, h("h3", {}, "Доступ к проекту"), h("div", { class: "hint" }, teams.length ? "Откройте проект команде — участники увидят прогоны и смогут работать с ним согласно своим ролям." : "Чтобы открыть проект коллегам, создайте команду в разделе «Аккаунт и API».")),
           h("div", { class: "row" }, sel, actionBtn("Применить", "", async () => {
-            try { project = await api(`/projects/${pid}`, { method: "PUT", body: { team_id: sel.value } }); toast(sel.value ? "Проект открыт команде" : "Проект снова личный"); }
+            try { project = await api(`/projects/${pid}`, { method: "PUT", body: { team_id: sel.value } }); toast(sel.value ? "Проект открыт команде" : "Проект снова личный"); route(); }
             catch (e) { toast(e.message); } }))));
+        const team = teams.find((t) => t.id === project.team_id);
+        const heirs = team ? team.members.filter((m) => !m.me && m.role !== "viewer") : [];
+        if (heirs.length) {
+          const who = h("select", { style: { width: "auto", minWidth: "220px" }, "aria-label": "Новый владелец" }, heirs.map((m) => h("option", { value: m.email }, m.email)));
+          body.append(h("div", { class: "card row spread", style: { marginBottom: "14px" } },
+            h("div", {}, h("h3", {}, "Передать проект"), h("div", { class: "hint" }, "Новый владелец сможет переносить и удалять проект. Вы останетесь участником команды.")),
+            h("div", { class: "row" }, who, actionBtn("Передать", "", () => confirmDo(`Передать проект «${project.name}» пользователю ${who.value}?`, async () => {
+              try { await api(`/projects/${pid}`, { method: "PUT", body: { owner_email: who.value } }); toast("Проект передан"); route(); } catch (e) { toast(e.message); } })))));
+        }
       } else if (project.role !== "owner") {
         body.append(h("div", { class: "note", style: { marginBottom: "14px" } }, `Проект команды «${project.team_name}», создатель — ${project.owner_email}. Ваша роль: ${project.role}.`));
       }
@@ -617,8 +626,15 @@ function teamsCard(teams) {
           admin ? actionBtn("Удалить команду", "sm danger", () => confirmDo(`Удалить команду «${t.name}»? Проекты останутся у своих создателей, но перестанут быть общими.`, async () => { try { await api("/teams/" + t.id, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null),
         h("ul", { class: "facts" }, t.members.map((m) => h("li", { class: "row spread" }, h("span", {}, m.email, " ", h("span", { class: "badge" }, ROLE[m.role]), m.me ? h("span", { class: "small muted" }, " это вы") : null),
           admin || m.me ? actionBtn(m.me ? "Выйти из команды" : "Убрать", "sm", () => confirmDo(m.me ? `Выйти из команды «${t.name}»? Доступ к её проектам пропадёт.` : `Убрать ${m.email} из команды?`, async () => { try { await api(`/teams/${t.id}/members/${m.user_id}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null))),
+        t.invites.length ? h("ul", { class: "facts" }, t.invites.map((i) => h("li", { class: "row spread" },
+          h("span", {}, i.email, " ", h("span", { class: "badge warn" }, "приглашён, ждём регистрации"), " ", h("span", { class: "badge" }, ROLE[i.role])),
+          admin ? actionBtn("Отозвать приглашение", "sm", async () => { try { await api(`/teams/${t.id}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } }) : null))) : null,
         admin ? h("div", { class: "row" }, email, role, actionBtn("Добавить участника", "sm", async () => {
-          try { await api(`/teams/${t.id}/members`, { method: "POST", body: { email: email.value, role: role.value } }); route(); } catch (e) { fail(e); } })) : null);
+          try {
+            const r = await api(`/teams/${t.id}/members`, { method: "POST", body: { email: email.value, role: role.value } });
+            if (r.invited) toast(r.mail_sent ? "Приглашение отправлено на почту" : "Приглашение сохранено: человек попадёт в команду, когда зарегистрируется с этой почтой");
+            route();
+          } catch (e) { fail(e); } })) : null);
     }),
     h("div", { class: "row", style: { borderTop: teams.length ? "1px solid var(--line)" : "0", paddingTop: teams.length ? "12px" : "0" } }, name,
       actionBtn("Создать команду", "", async () => { try { await api("/teams", { method: "POST", body: { name: name.value } }); route(); } catch (e) { fail(e); } })));

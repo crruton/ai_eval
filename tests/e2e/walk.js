@@ -102,7 +102,7 @@ let failed = 0;
   await step('teams: create and share a project', async () => {
     await page.goto(B + '/app#/account'); await page.waitForSelector('h3:has-text("Команды")');
     await page.fill('input[placeholder*="Платформа RAG"]', 'Команда качества'); await page.click('text=Создать команду'); await page.waitForSelector('strong:has-text("Команда качества")');
-    await page.fill('input[placeholder="почта коллеги"]', 'nobody@example.com'); await page.click('text=Добавить участника'); await page.waitForSelector('.note.err');
+    await page.fill('input[placeholder="почта коллеги"]', 'nobody@example.com'); await page.click('text=Добавить участника'); await page.waitForSelector('.badge:has-text("приглашён")');
     await page.goto(`${B}/app#/p/${pid}/settings`); await page.waitForSelector('h3:has-text("Доступ к проекту")');
     await page.selectOption('select[aria-label="Доступ к проекту"]', { index: 1 }); await page.click('text=Применить'); await page.waitForSelector('.toast');
     await page.goto(B + '/app#/'); await page.waitForSelector('.badge:has-text("Команда качества")'); await shot('23-team-project');

@@ -21,7 +21,9 @@ def test_team_shares_a_project_with_roles(client):
     team = client.post("/v1/teams", json={"name": "Платформа RAG"}).json()
     assert team["role"] == "admin" and [m["email"] for m in team["members"]] == ["lead@example.com"]
     tid_team = team["id"]
-    assert client.post(f"/v1/teams/{tid_team}/members", json={"email": "ghost@example.com"}).status_code == 404
+    ghost = client.post(f"/v1/teams/{tid_team}/members", json={"email": "ghost@example.com"})
+    assert ghost.status_code == 201 and ghost.json()["invited"] == "ghost@example.com"      # аккаунта нет — сохранено приглашение
+    assert client.delete(f"/v1/teams/{tid_team}/invites/ghost@example.com").status_code == 200
     assert client.post(f"/v1/teams/{tid_team}/members", json={"email": "editor@example.com", "role": "boss"}).status_code == 422
     client.post(f"/v1/teams/{tid_team}/members", json={"email": "editor@example.com", "role": "editor"})
     members = client.post(f"/v1/teams/{tid_team}/members", json={"email": "viewer@example.com", "role": "viewer"}).json()["members"]
@@ -106,3 +108,57 @@ def test_guests_cannot_create_teams_and_cannot_join_foreign_ones(client):
     assert client.post("/v1/teams", json={"name": ""}).status_code == 422
     pid = project(client)["id"]
     assert client.put(f"/v1/projects/{pid}", json={"team_id": "no-such-team"}).status_code == 403
+
+
+def test_invite_by_email_joins_on_signup(client):
+    """Приглашение для ещё не зарегистрированного человека срабатывает при регистрации с этой почтой."""
+    register(client, "lead@example.com")
+    team = client.post("/v1/teams", json={"name": "Команда"}).json()["id"]
+    assert client.post(f"/v1/teams/{team}/members", json={"email": "not-an-email"}).status_code == 422
+    r = client.post(f"/v1/teams/{team}/members", json={"email": "New@Example.com", "role": "viewer"})
+    assert r.status_code == 201 and r.json()["invited"] == "new@example.com" and r.json()["mail_sent"] is False
+    assert r.json()["invites"] == [{"email": "new@example.com", "role": "viewer"}]
+    assert "приглашает вас в команду «Команда»" in client.app.state.mailer.outbox[-1]["body"]
+    pid = project(client)["id"]
+    client.put(f"/v1/projects/{pid}", json={"team_id": team})
+    client.post(f"/v1/teams/{team}/members", json={"email": "gone@example.com"})
+    assert client.delete(f"/v1/teams/{team}/invites/gone@example.com").status_code == 200
+    assert client.delete(f"/v1/teams/{team}/invites/gone@example.com").status_code == 404
+
+    client.cookies.clear()
+    register(client, "new@example.com")
+    assert [(p["id"], p["role"]) for p in client.get("/v1/projects").json()] == [(pid, "viewer")]
+    client.cookies.clear()
+    register(client, "gone@example.com")                       # отозванное приглашение не действует
+    assert client.get("/v1/projects").json() == []
+    login(client, "lead@example.com")
+    view = client.get("/v1/teams").json()[0]
+    assert view["invites"] == [] and len(view["members"]) == 2
+
+
+def test_project_ownership_transfer(client):
+    users(client, "editor@example.com", "viewer@example.com", "lead@example.com")
+    team = client.post("/v1/teams", json={"name": "T"}).json()["id"]
+    client.post(f"/v1/teams/{team}/members", json={"email": "editor@example.com", "role": "editor"})
+    client.post(f"/v1/teams/{team}/members", json={"email": "viewer@example.com", "role": "viewer"})
+    pid = project(client)["id"]
+    assert client.put(f"/v1/projects/{pid}", json={"owner_email": "editor@example.com"}).status_code == 422    # проект ещё личный
+    client.put(f"/v1/projects/{pid}", json={"team_id": team})
+    assert client.put(f"/v1/projects/{pid}", json={"owner_email": "viewer@example.com"}).status_code == 422    # наблюдателю нельзя
+    moved = client.put(f"/v1/projects/{pid}", json={"owner_email": "editor@example.com"}).json()
+    assert moved["role"] == "admin" and moved["owner_email"] == "editor@example.com"     # прежний владелец остался админом команды
+    assert client.put(f"/v1/projects/{pid}", json={"team_id": ""}).status_code == 403     # и больше не распоряжается проектом
+    login(client, "editor@example.com")
+    assert client.get(f"/v1/projects/{pid}").json()["role"] == "owner"
+    # удаление аккаунта прежнего владельца больше не уносит проект
+    login(client, "lead@example.com")
+    assert client.request("DELETE", "/v1/auth/me", json={"password": "password123"}).status_code == 200
+    login(client, "editor@example.com")
+    assert client.get(f"/v1/projects/{pid}").status_code == 200
+    # проект на собственном пакете не передаётся
+    client.post("/v1/packs", json={"source": client.get("/v1/packs/template").text})
+    team2 = client.post("/v1/teams", json={"name": "T2"}).json()["id"]
+    client.post(f"/v1/teams/{team2}/members", json={"email": "viewer@example.com", "role": "editor"})
+    custom = project(client, "my-domain")["id"]
+    client.put(f"/v1/projects/{custom}", json={"team_id": team2})
+    assert client.put(f"/v1/projects/{custom}", json={"owner_email": "viewer@example.com"}).status_code == 409

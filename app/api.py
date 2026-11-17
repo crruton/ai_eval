@@ -289,8 +289,14 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         db.x("INSERT INTO users (id, email, password_hash, is_guest, created_at) VALUES (?,?,?,0,?)",
              uid, email, hash_password(password), now())
         send_verification(uid, email)
+        accept_invites(uid, email)
         token = open_session(response, uid)
         return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", uid)), "token": token}
+
+    def accept_invites(user_id: str, email: str) -> None:
+        for inv in db.q("SELECT * FROM team_invites WHERE email=?", email):
+            db.x("INSERT OR IGNORE INTO team_members VALUES (?,?,?,?)", inv["team_id"], user_id, inv["role"], now())
+        db.x("DELETE FROM team_invites WHERE email=?", email)
 
     @app.post("/v1/auth/login")
     def login(request: Request, response: Response, body: dict = Body(...)):
@@ -325,6 +331,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(409, "Эта почта уже зарегистрирована")
         db.x("UPDATE users SET email=?, password_hash=?, is_guest=0 WHERE id=?", email, hash_password(password), user["id"])
         send_verification(user["id"], email)
+        accept_invites(user["id"], email)
         return {"user": user_view(db.one("SELECT * FROM users WHERE id=?", user["id"]))}
 
     @app.post("/v1/auth/logout")
@@ -531,6 +538,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                        "WHERE m.team_id=? ORDER BY m.created_at", team_id)
         return {"id": t["id"], "name": t["name"], "role": team_role(user, team_id),
                 "members": [{"user_id": m["id"], "email": m["email"], "role": m["role"], "me": m["id"] == user["id"]} for m in members],
+                "invites": [{"email": i["email"], "role": i["role"]} for i in
+                            db.q("SELECT email, role FROM team_invites WHERE team_id=? ORDER BY created_at", team_id)],
                 "projects": db.one("SELECT COUNT(*) c FROM projects WHERE team_id=?", team_id)["c"]}
 
     def admins(team_id: str) -> int:
@@ -562,9 +571,22 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         role = str(body.get("role") or "editor")
         if role not in ROLES:
             err(422, "Роль: admin, editor или viewer")
-        other = db.one("SELECT * FROM users WHERE email=? AND is_guest=0", str(body.get("email") or "").strip().lower())
+        email = str(body.get("email") or "").strip().lower()
+        other = db.one("SELECT * FROM users WHERE email=? AND is_guest=0", email)
         if not other:
-            err(404, "Пользователь с такой почтой не зарегистрирован — попросите его создать аккаунт")
+            # Аккаунта ещё нет: сохраняем приглашение — оно сработает, когда человек зарегистрируется с этой почтой
+            if not EMAIL_RE.match(email):
+                err(422, "Укажите корректную почту")
+            if db.one("SELECT COUNT(*) c FROM team_invites WHERE team_id=?", team_id)["c"] >= 50:
+                err(409, "Слишком много неподтверждённых приглашений (50)")
+            db.x("INSERT INTO team_invites VALUES (?,?,?,?) ON CONFLICT(team_id, email) DO UPDATE SET role=excluded.role",
+                 team_id, email, role, now())
+            team_name = db.one("SELECT name FROM teams WHERE id=?", team_id)["name"]
+            sent = mailer.send(email, "AI Eval: приглашение в команду / team invitation",
+                               f"{user['email']} приглашает вас в команду «{team_name}» в AI Eval. Зарегистрируйтесь с этой почтой:\n"
+                               f"{site()}/app#/login\n\n{user['email']} invites you to the team “{team_name}” in AI Eval. "
+                               f"Sign up with this email address:\n{site()}/app#/login")
+            return {**team_view(user, team_id), "invited": email, "mail_sent": sent}
         if db.one("SELECT COUNT(*) c FROM team_members WHERE team_id=?", team_id)["c"] >= 100:
             err(409, "Достигнут лимит участников команды (100)")
         db.x("INSERT INTO team_members VALUES (?,?,?,?) ON CONFLICT(team_id, user_id) DO UPDATE SET role=excluded.role",
@@ -587,6 +609,13 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         # проекты ушедшего участника перестают быть командными: без него команда не должна ими распоряжаться
         db.x("UPDATE projects SET team_id=NULL WHERE team_id=? AND user_id=?", team_id, member_id)
         return {"ok": True, "left": member_id == user["id"], "role": role}
+
+    @app.delete("/v1/teams/{team_id}/invites/{email}")
+    def revoke_invite(team_id: str, email: str, user=User):
+        team_role(user, team_id, admin=True)
+        if not db.x("DELETE FROM team_invites WHERE team_id=? AND email=?", team_id, email.strip().lower()):
+            err(404, "Приглашение не найдено")
+        return {"ok": True}
 
     @app.delete("/v1/teams/{team_id}")
     def delete_team(team_id: str, user=User):
@@ -817,6 +846,17 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         project = get_project(user, pid, write=True)
         settings, overlay, text, _, _ = parse_project_update(user, project, body)
         name = str(body.get("name") or project["name"]).strip()[:120] or project["name"]
+        if body.get("owner_email"):   # передать проект другому участнику команды
+            if project["user_id"] != user["id"]:
+                err(403, "Передать проект может только его создатель")
+            new_owner = db.one("SELECT u.id FROM users u JOIN team_members m ON m.user_id=u.id WHERE u.email=? AND m.team_id=? "
+                               "AND m.role IN ('admin','editor')", str(body["owner_email"]).strip().lower(), project["team_id"] or "")
+            if not new_owner:
+                err(422, "Новый владелец должен быть администратором или редактором команды, которой открыт проект")
+            if not registry.get(project["pack_id"]):
+                err(409, "Проект на собственном пакете передать нельзя: пакет принадлежит вам")
+            db.x("UPDATE projects SET user_id=? WHERE id=?", new_owner["id"], pid)
+            return project_view(user, get_project(user, pid), full=True)
         if "team_id" in body:   # открыть проект команде или вернуть в личные — решает только создатель проекта
             team_id = str(body["team_id"] or "") or None
             if project["user_id"] != user["id"]:

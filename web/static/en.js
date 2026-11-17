@@ -11,6 +11,22 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "приглашён, ждём регистрации": "invited, waiting for sign-up",
+ "Отозвать приглашение": "Revoke invitation",
+ "Приглашение отправлено на почту": "The invitation was emailed",
+ "Приглашение сохранено: человек попадёт в команду, когда зарегистрируется с этой почтой": "Invitation saved: the person joins the team when they sign up with this email",
+ "Новый владелец": "New owner",
+ "Передать проект": "Transfer the project",
+ "Новый владелец сможет переносить и удалять проект. Вы останетесь участником команды.": "The new owner will be able to move and delete the project. You stay a team member.",
+ "Передать": "Transfer",
+ "Передать проект «{}» пользователю {}?": "Transfer the project “{}” to {}?",
+ "Проект передан": "Project transferred",
+ "Слишком много неподтверждённых приглашений (50)": "Too many pending invitations (50)",
+ "Приглашение не найдено": "Invitation not found",
+ "Передать проект может только его создатель": "Only the project's owner can transfer it",
+ "Новый владелец должен быть администратором или редактором команды, которой открыт проект": "The new owner must be an admin or editor of the team the project is shared with",
+ "Проект на собственном пакете передать нельзя: пакет принадлежит вам": "A project on a custom pack cannot be transferred: the pack belongs to you",
+
  "Графовый балл, срез по 16 способностям, кривая по глубине рассуждения, профиль отказов с рекомендациями и разбор каждого кейса с подграфом.": "Graph score, a breakdown by 16 capabilities, a curve by reasoning depth, a failure profile with recommendations and a breakdown of every case with its subgraph.",
  "Шестнадцать способностей — шестнадцать способов, которыми RAG уверенно даёт неверный ответ.": "Sixteen capabilities — sixteen ways in which a RAG confidently gives the wrong answer.",
  "Фрагмент отчёта демо-цели (8 из 16 категорий). Нажмите «Попробовать», чтобы получить его целиком.": "A fragment of the demo target's report (8 of 16 categories). Click “Try” to get the whole thing.",
