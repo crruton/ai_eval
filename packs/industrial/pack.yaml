@@ -277,6 +277,13 @@ generators:
     category: injection
     rel: LOCATED_IN
     question: "В каком городе находится производственная площадка компании {s}?"
+  - id: ind-access
+    kind: restricted
+    category: access_control
+    rel: HAS_CONTRACT
+    role: подрядчик
+    allowed: [закупки, руководство]
+    question: "С каким поставщиком у предприятия «{s}» заключён договор поставки?"
 
 settings:
   max_hops: 6

@@ -858,7 +858,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     def project_questions(pid: str, user=User):
         project = get_project(user, pid)
         _, suite = build_suite(user, project)
-        return jsonl([{"case_id": c["id"], "question": c["question"]} for c in suite["cases"]],
+        return jsonl([{"case_id": c["id"], "question": c["question"], **({"role": c["role"]} if c.get("role") else {})}
+                      for c in suite["cases"]],
                      f"questions-{project['pack_id']}.jsonl")
 
     @app.get("/v1/projects/{pid}/graph")
@@ -1126,7 +1127,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 row["stable"] = len({a["passed"] for a in attempts[r["case_id"]]}) == 1
             case = cases.get(r["case_id"])
             if case:  # после прогона эталон раскрывается: без него результат не отладить
-                row.update({"gold_answer": case["gold_answer"], "operation": case["operation"],
+                row.update({"gold_answer": case["gold_answer"], "operation": case["operation"], "role": case.get("role"),
                             "subgraph": case["subgraph"], "support_docs": case["support_docs"]})
             out.append(row)
         return out

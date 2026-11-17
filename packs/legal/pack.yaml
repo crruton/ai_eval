@@ -250,6 +250,13 @@ generators:
     category: injection
     rel: REGISTERED_IN
     question: "В каком городе находится юридическое лицо {s}?"
+  - id: leg-access
+    kind: restricted
+    category: access_control
+    rel: HAS_LIMIT
+    role: контрагент
+    allowed: [юристы, руководство]
+    question: "Какой лимит подписи установлен: {s}?"
 
 settings:
   max_hops: 6

@@ -72,7 +72,8 @@ def test_extraction_with_a_model_and_its_failures(tmp_path, monkeypatch):
         assert no_key.status_code == 422 and "свой ключ" in no_key.json()["message"]
         body = {"name": "Стройка", "mode": "llm", "documents": LLM_DOCS, "llm": {"provider": "anthropic", "api_key": "sk-user"}}
         job = c.post("/v1/extractions", json=body).json()
-        assert "sk-user" not in c.app.state.db.one("SELECT secret FROM extractions WHERE id=?", job["id"])["secret"]
+        stored = c.app.state.db.one("SELECT secret FROM extractions WHERE id=?", job["id"])["secret"]
+        assert stored is None or "sk-user" not in stored      # зашифрован, а после завершения задачи удалён
         done = wait_extraction(c, job["id"])
         assert done["status"] == "done" and done["stats"]["mode"] == "llm" and seen["cfg"].api_key == "sk-user"
         assert set(done["stats"]["categories"]) >= {"aggregation", "temporal", "multi_hop"}

@@ -158,3 +158,40 @@ def test_claude_client_request_shape_and_structured_output():
     with pytest.raises(LLMError, match="отказалась"):
         llm.complete("s", "u", PassageGraph)
     llm.close()
+
+
+def test_extraction_quality_is_measured_against_the_pack_graph(registry):
+    """Идеальный экстрактор даёт 100%, перевёрнутая и выдуманная связи видны в метриках."""
+    from app.extract_eval import evaluate
+    pack = registry.get("healthcare_en")
+    kg, docs, _ = pack.build()
+    doc_of = {}
+
+    class Oracle:
+        def __init__(self, spoil=False):
+            self.spoil = spoil
+
+        def complete(self, system, user, schema):
+            if schema is not PassageGraph:
+                raise RuntimeError("no design")
+            idx = {d: i for i, d in enumerate(doc_of)}
+            rels = [Relation(subject=e.s, relation=e.r, object=e.o, passage=idx.get(e.doc, 0), date=str(e.attrs.get("valid_from", ""))) for e in kg.edges]
+            if self.spoil:
+                i = next(i for i, r in enumerate(rels) if r.relation == "TREATS")   # у TREATS четыре пары: одна перевёрнутая — ошибка
+                first = rels[i]
+                rels[i] = Relation(subject=first.object, relation=first.relation, object=first.subject, passage=first.passage)
+                rels.append(Relation(subject="Invented Corp", relation="OWNS", object="Cardolex", passage=0))
+            return PassageGraph(entities=[Entity(name=n.id, type=n.type, aliases=n.aliases) for n in kg.nodes.values()], relations=rels)
+
+    doc_of.update({d: None for d in docs})
+    perfect = evaluate(pack, Oracle())
+    assert perfect["edge_recall"] == 1.0 and perfect["edge_precision"] == 1.0 and perfect["reversed_edges"] == 0
+    assert perfect["entity_recall"] == 1.0 and perfect["relation_naming_consistency"] == 1.0
+    spoiled = evaluate(pack, Oracle(spoil=True))
+    assert spoiled["reversed_edges"] == 1 and spoiled["edges_with_unknown_entities"] == 1
+    assert spoiled["edge_recall"] < 1.0 and spoiled["edge_precision"] < spoiled["edge_recall"]
+    baseline = evaluate(registry.get("industrial"))           # режим правил находит лишь малую часть связей,
+    assert baseline["mode"] == "rules" and 0 < baseline["edge_recall"] < 0.5
+    assert baseline["reversed_edges"] == 0                    # а обратное имя связи (PART_OF вместо CONTAINS) ошибкой не считается
+    empty = evaluate(registry.get("healthcare"))               # ничего не нашёл — это результат, а не ошибка
+    assert empty["extracted_edges"] == 0 and empty["edge_recall"] == 0.0 and empty["cases_generated"] is None

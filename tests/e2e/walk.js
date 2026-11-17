@@ -34,7 +34,7 @@ let failed = 0;
     await page.click('[role=radio]:has-text("Industrial")'); await shot('04-wizard-1');
     await page.click('text=Далее →'); await page.waitForSelector('text=Какие графовые способности проверять');
     await page.locator('label:has-text("Центральность") input[type=checkbox]').uncheck();
-    await page.waitForSelector('text=Будет кейсов: 29'); await shot('05-wizard-2');
+    await page.waitForSelector('text=Будет кейсов: 30'); await shot('05-wizard-2');
     await page.click('text=Сохранить настройки'); await page.waitForSelector('text=Мой RAG по HTTP');
     await page.fill('input[type=url]', 'http://127.0.0.1:1/ask'); await page.click('text=Проверить подключение');
     await page.waitForSelector('.note.err'); await shot('06-wizard-3');

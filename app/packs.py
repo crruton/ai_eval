@@ -209,6 +209,10 @@ class Pack:
         for case in cases:
             for doc in case.pop("extra_docs", []):
                 docs.setdefault(doc["id"], doc)
+            # документ, закрытый кейсом контроля доступа, получает список допущенных ролей
+            for doc_id, allowed in case.pop("doc_acl", {}).items():
+                if doc_id in docs:
+                    docs[doc_id] = {**docs[doc_id], "acl": sorted(set(docs[doc_id].get("acl", [])) | set(allowed))}
         return {"pack_id": self.id, "pack_name": self.name, "settings": merged,
                 "cases": cases, "documents": list(docs.values())}
 

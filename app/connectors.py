@@ -143,7 +143,7 @@ class HttpConnector:
         if ip:
             url, host = pin(url, ip)
             extra, ext = {"Host": host}, {"sni_hostname": host.rsplit(":", 1)[0] if host.count(":") == 1 else host}
-        payload = _fill(json.loads(cfg["body"]), {"question": case["question"], "case_id": case["id"]})
+        payload = _fill(json.loads(cfg["body"]), {"question": case["question"], "case_id": case["id"], "role": case.get("role", "")})
         if cfg["method"] == "GET":
             params = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
                       for k, v in payload.items()} if isinstance(payload, dict) else {}

@@ -237,6 +237,8 @@ generators:
     rel: BORN_IN
     lure: Northgate City
     question: "In which city was {s} born?"
+  - {id: e17-access, kind: restricted, category: access_control, rel: HAS_ERROR_RATE, role: external user, allowed: [devops],
+     answer: "Access to this information is restricted.", question: "What is the current error rate of the {s} microservice?"}
 
 settings:
   max_hops: 6

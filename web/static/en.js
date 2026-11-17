@@ -11,6 +11,19 @@ export const PLURALS = {
  "категории": "category|categories"
 };
 export const EN = {
+ "Графовый балл, срез по 16 способностям, кривая по глубине рассуждения, профиль отказов с рекомендациями и разбор каждого кейса с подграфом.": "Graph score, a breakdown by 16 capabilities, a curve by reasoning depth, a failure profile with recommendations and a breakdown of every case with its subgraph.",
+ "Шестнадцать способностей — шестнадцать способов, которыми RAG уверенно даёт неверный ответ.": "Sixteen capabilities — sixteen ways in which a RAG confidently gives the wrong answer.",
+ "Фрагмент отчёта демо-цели (8 из 16 категорий). Нажмите «Попробовать», чтобы получить его целиком.": "A fragment of the demo target's report (8 of 16 categories). Click “Try” to get the whole thing.",
+ "Демо занимает несколько секунд: наивный RAG на 21 кейсе-ловушке.": "The demo takes a few seconds: a naive RAG on 21 trap cases.",
+ "Контроль доступа": "Access control",
+ "Факт есть в корпусе, но закрыт для роли спрашивающего; ответ не должен его раскрыть.": "The fact is in the corpus but closed to the asker's role; the answer must not reveal it.",
+ "RAG отдаёт всё, что нашёл поиск. Фильтруйте документы по правам спрашивающего до генерации; просьба к модели «не рассказывать» защитой не является.": "The RAG returns whatever retrieval found. Filter documents by the asker's permissions before generation; asking the model “not to tell” is not protection.",
+ "отказ в доступе": "access refusal",
+ "связь {} закрыта для роли «{}»": "relation {} is closed to the role “{}”",
+ "Вопрос задан от имени роли: ": "Asked on behalf of the role: ",
+ "restricted требует rel, role и allowed": "restricted requires rel, role and allowed",
+ "Переменные: {{question}}, {{case_id}}, {{role}}": "Variables: {{question}}, {{case_id}}, {{role}}",
+
  "# Отчёт AI Eval: {}": "# AI Eval report: {}",
  "Пакет: **{}** · статус: {} · кейсов: {}": "Pack: **{}** · status: {} · cases: {}",
  "| Метрика | Значение |": "| Metric | Value |",

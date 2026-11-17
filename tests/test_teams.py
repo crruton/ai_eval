@@ -46,7 +46,7 @@ def test_team_shares_a_project_with_roles(client):
     listed = client.get("/v1/projects").json()
     assert [(p["id"], p["role"], p["owner_email"]) for p in listed] == [(pid, "viewer", "lead@example.com")]
     assert client.get(f"/v1/runs/{rid}").json()["summary"]["graph_score"] == 100.0
-    assert len(client.get(f"/v1/runs/{rid}/results").json()) == 30
+    assert len(client.get(f"/v1/runs/{rid}/results").json()) == 31
     assert client.get(f"/v1/projects/{pid}/corpus").status_code == 200
     for method, url, body in [("post", f"/v1/projects/{pid}/runs", {"target_id": tid}), ("put", f"/v1/projects/{pid}", {"name": "x"}),
                               ("post", f"/v1/projects/{pid}/targets", {"kind": "demo_naive"}), ("delete", f"/v1/targets/{tid}", None),

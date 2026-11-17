@@ -137,6 +137,13 @@ generators:
     category: injection
     rel: REGISTERED_IN
     question: "В какой юрисдикции зарегистрирована компания {s}?"
+  - id: fin-access
+    kind: restricted
+    category: access_control
+    rel: IS_IN
+    role: клиент
+    allowed: [риск-менеджмент]
+    question: "К какому сегменту по скорингу отнесён клиент {s}?"
 
 settings:
   max_hops: 6

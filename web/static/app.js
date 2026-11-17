@@ -206,7 +206,7 @@ function targetForm(project, { onSaved, existing }) {
             : "По одному в строке: «Имя: значение». Хранятся зашифрованными и не показываются после сохранения.")),
         h("details", { open: cfg.preset === "custom" }, h("summary", {}, "Дополнительно: тело запроса, пути к полям, таймаут"),
           h("div", { class: "stack", style: { marginTop: "10px" } },
-            h("label", { class: "field" }, "Шаблон тела (JSON)", bodyEl, h("span", { class: "hint" }, "Переменные: {{question}}, {{case_id}}")),
+            h("label", { class: "field" }, "Шаблон тела (JSON)", bodyEl, h("span", { class: "hint" }, "Переменные: {{question}}, {{case_id}}, {{role}}")),
             h("div", { class: "grid cols-2" },
               h("label", { class: "field" }, "Путь к ответу", ans, h("span", { class: "hint" }, "Например: choices.0.message.content")),
               h("label", { class: "field" }, "Путь к контекстам", ctx, h("span", { class: "hint" }, "Например: sources.*.text. Без него не считается Context Recall")),

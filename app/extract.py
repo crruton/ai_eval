@@ -390,8 +390,8 @@ def build_generators(edges: list[dict], node_types: dict[str, str], design: dict
 
 
 # --- главный вход -------------------------------------------------------------
-def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_id: str | None = None) -> tuple[dict, dict]:
-    """(пакет, статистика). `llm` — объект с методом complete(system, user, schema) или None для режима правил."""
+def extract_graph(documents: list[dict], llm=None, progress=None) -> tuple[list[dict], str, GraphBuilder]:
+    """Только извлечение: (фрагменты, язык, сущности и связи). Генераторы кейсов строятся отдельно."""
     passages = split_passages(documents)
     if not passages:
         raise PackError(["В документах не нашлось текста для анализа"])
@@ -412,6 +412,13 @@ def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_i
                 builder.add_relation(rel.subject, rel.relation, rel.object, passages[idx]["id"], rel.date)
             if progress:
                 progress(step + 1, total)
+    return passages, lang, builder
+
+
+def build_pack(name: str, documents: list[dict], llm=None, progress=None, pack_id: str | None = None) -> tuple[dict, dict]:
+    """(пакет, статистика). `llm` — объект с методом complete(system, user, schema) или None для режима правил."""
+    passages, lang, builder = extract_graph(documents, llm, progress)
+    total = len(batches(passages)) + (1 if llm else 0)
     if not builder.edges:
         raise PackError(["Не удалось найти ни одной связи между сущностями. " +
                          ("Режим без модели распознаёт только явные формулировки («входит в состав», «руководит», «расположен в») — "

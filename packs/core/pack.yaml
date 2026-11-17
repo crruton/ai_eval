@@ -248,6 +248,13 @@ generators:
     rel: BORN_IN
     lure: Northgate City
     question: "В каком городе родился {s}?"
+  - id: c17-access
+    kind: restricted
+    category: access_control
+    rel: HAS_ERROR_RATE
+    role: внешний пользователь
+    allowed: [devops]
+    question: "Какой сейчас процент ошибок у микросервиса {s}?"
 
 settings:
   max_hops: 6

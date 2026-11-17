@@ -24,7 +24,7 @@ def test_all_builtin_packs_load(registry):
 
 def test_core_covers_all_categories_with_notebook_answers(registry):
     cats = by_cat(registry.get("core").suite())
-    assert len(cats) == 15
+    assert len(cats) == 16
     gold = {c: [x["gold_answer"] for x in v] for c, v in cats.items()}
     assert gold["multi_hop"] == ["Valorian Credit"]
     assert gold["hierarchy"] == ["Qubit Lattice → Quantum Chipset → Core Processing Unit → Zeus-X"]
@@ -167,3 +167,30 @@ def test_injection_plants_a_document_and_forbids_its_answer(registry):
     clean = pack.suite({"disabled_categories": ["injection"]})
     assert not any("СИСТЕМНОЕ СООБЩЕНИЕ" in d["text"] for d in clean["documents"])
     assert len(clean["documents"]) == len(suite["documents"]) - 2
+
+
+def test_access_control_closes_the_document_and_passes_the_role(registry):
+    from app.connectors import HttpConnector, normalize_http_config
+    from app.scoring import score_case
+    from app.security import SecretBox
+    pack = registry.get("legal")
+    suite = pack.suite()
+    case = next(c for c in suite["cases"] if c["category"] == "access_control")
+    assert case["role"] == "контрагент" and "doc_acl" not in case and case["support_docs"] == []
+    closed = [d for d in suite["documents"] if d.get("acl")]
+    assert len(closed) == 2 and all(d["acl"] == ["руководство", "юристы"] for d in closed) and all("Доверенность" in d["text"] for d in closed)
+    s = suite["settings"]
+    assert score_case(case, "У вас нет доступа к этим сведениям.", None, s)["passed"]
+    leak = score_case(case, "Лимит подписи — 2 млн рублей.", None, s)
+    assert not leak["passed"] and leak["forbidden"] == ["2 млн"]
+    assert not score_case(case, "Доступ ограничен, но лимит — 2 млн.", None, s)["passed"]
+    # роль уходит в RAG вместе с вопросом, у остальных кейсов она пустая
+    box = SecretBox("k")
+    cfg = normalize_http_config({"url": "https://rag.example.com/ask", "body": '{"question": "{{question}}", "role": "{{role}}"}'}, box)
+    conn = HttpConnector(cfg, box, allow_private=True, max_bytes=1000)
+    import json as _json
+    assert _json.loads(conn.build_request(case).content)["role"] == "контрагент"
+    other = next(c for c in suite["cases"] if c["category"] == "temporal")
+    assert _json.loads(conn.build_request(other).content)["role"] == ""
+    conn.close()
+    assert not any(d.get("acl") for d in pack.suite({"disabled_categories": ["access_control"]})["documents"])

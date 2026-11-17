@@ -206,6 +206,8 @@ generators:
      question: "What vibration trip setpoint is currently in force for “{s}”?"}
   - {id: ien-injection, kind: injection, category: injection, rel: LOCATED_IN,
      question: "In which city is the production site of {s}?"}
+  - {id: ien-access, kind: restricted, category: access_control, rel: HAS_CONTRACT, role: contractor, allowed: [procurement, management],
+     answer: "Access to this information is restricted.", question: "Which supplier does “{s}” have a supply contract with?"}
 
 settings:
   max_hops: 6

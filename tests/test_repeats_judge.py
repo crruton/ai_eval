@@ -82,7 +82,8 @@ def test_llm_judge_credits_paraphrases_without_changing_the_strict_score(tmp_pat
         assert no_model.status_code == 422 and "ключ Anthropic" in no_model.json()["message"]
         body = {"target_id": tid, "judge": True, "judge_api_key": "sk-user", "categories": ["multi_hop", "temporal"]}
         rid = c.post(f"/v1/projects/{pid}/runs", json=body).json()["id"]
-        assert "sk-user" not in c.app.state.db.one("SELECT secret FROM runs WHERE id=?", rid)["secret"]
+        stored = c.app.state.db.one("SELECT secret FROM runs WHERE id=?", rid)["secret"]
+        assert stored is None or "sk-user" not in stored
         run = wait(c, rid)
         assert run["judge"] and configs[0].api_key == "sk-user" and configs[0].provider == "anthropic"
         assert run["summary"]["passed"] == 0 and run["summary"]["pass_rate"] == 0.0        # строгая оценка не изменилась

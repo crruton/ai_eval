@@ -122,6 +122,13 @@ generators:
     rel: MAX_DOSE
     lure: 400 мг
     question: "Какая максимальная суточная доза у препарата {s}?"
+  - id: med-access
+    kind: restricted
+    category: access_control
+    rel: HEADED_BY
+    role: пациент
+    allowed: [персонал]
+    question: "Кто заведует подразделением «{s}»?"
 
 settings:
   max_hops: 6
