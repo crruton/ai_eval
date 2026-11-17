@@ -319,6 +319,7 @@ tools/            скрипт для CI
 | `SMTP_*`, `REQUIRE_VERIFIED_EMAIL` | Почта и обязательное подтверждение адреса |
 | `ANTHROPIC_API_KEY`, `EXTRACT_*` | Модель сервиса для извлечения графа |
 | `METRICS_TOKEN` | Доступ к `/metrics` |
+| `BILLING_ENABLED`, `YOOKASSA_*`, `OFFER_URL` | Тарифы и оплата через ЮKassa; по умолчанию выключены |
 
 ## Известные ограничения
 

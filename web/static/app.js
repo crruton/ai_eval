@@ -13,7 +13,8 @@ function shell(active) {
   clear(topbar).append(h("div", { class: "in" },
     h("a", { class: "brand", href: S.user ? "#/" : "/" }, h("img", { src: "/static/icon.svg", width: 22, height: 22, alt: "" }), "AI Eval"),
     S.user ? h("nav", { class: "nav", "aria-label": "Разделы" },
-      [["#/", "Проекты", "projects"], ["#/packs", "Доменные пакеты", "packs"], ["#/account", "Аккаунт и API", "account"]]
+      [["#/", "Проекты", "projects"], ["#/packs", "Доменные пакеты", "packs"], ["#/account", "Аккаунт и API", "account"],
+        S.meta && S.meta.billing && !S.user.is_guest ? ["#/billing", "Тариф", "billing"] : null].filter(Boolean)
         .map(([href, label, id]) => h("a", { href, "aria-current": active === id ? "page" : null }, label)),
       h("a", { href: "/help", target: "_blank", rel: "noopener" }, "Справка")) : h("span", { class: "grow" }),
     S.user && S.user.is_guest ? h("a", { class: "btn sm", href: "#/account" }, "Гость · сохранить работу") : null,
@@ -620,7 +621,7 @@ const ACTIONS = {
   "corpus.pushed": "отправил корпус в RAG", "run.started": "запустил прогон", "run.uploaded": "загрузил ответы файлом",
   "run.cancelled": "отменил прогон", "run.deleted": "удалил прогон", "run.shared": "открыл отчёт по ссылке", "run.unshared": "закрыл доступ к отчёту",
   "team.member_added": "добавил участника", "team.member_removed": "убрал участника", "team.member_left": "вышел из команды",
-  "team.invited": "пригласил", "team.invite_revoked": "отозвал приглашение",
+  "team.invited": "пригласил", "team.invite_revoked": "отозвал приглашение", "billing.paid": "оплатил тариф",
 };
 /** Журнал действий: кто, что и когда сделал. */
 function eventList(events) {
@@ -644,7 +645,8 @@ function teamsCard(teams) {
       const admin = t.role === "admin";
       return h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "12px" } },
         h("div", { class: "row spread" }, h("div", { class: "row" }, h("strong", {}, t.name), h("span", { class: "badge" }, ROLE[t.role]), h("span", { class: "small muted" }, plural(t.projects, "проект", "проекта", "проектов")),
-          h("span", { class: "small muted", title: "Общий лимит прогонов по проектам команды за сутки" }, `прогонов за сутки: ${t.runs_today} из ${t.runs_per_day}`)),
+          h("span", { class: "small muted", title: "Общий лимит прогонов по проектам команды за сутки" }, `прогонов за сутки: ${t.runs_today} из ${t.runs_per_day}`),
+          t.billing ? h("a", { class: "badge" + (t.billing.plan === "free" ? "" : " ok"), href: "#/billing" }, PLAN_NAME[t.billing.plan] || t.billing.plan) : null),
           admin ? actionBtn("Удалить команду", "sm danger", () => confirmDo(`Удалить команду «${t.name}»? Проекты останутся у своих создателей, но перестанут быть общими.`, async () => { try { await api("/teams/" + t.id, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null),
         h("ul", { class: "facts" }, t.members.map((m) => h("li", { class: "row spread" }, h("span", {}, m.email, " ", h("span", { class: "badge" }, ROLE[m.role]), m.me ? h("span", { class: "small muted" }, " это вы") : null),
           admin || m.me ? actionBtn(m.me ? "Выйти из команды" : "Убрать", "sm", () => confirmDo(m.me ? `Выйти из команды «${t.name}»? Доступ к её проектам пропадёт.` : `Убрать ${m.email} из команды?`, async () => { try { await api(`/teams/${t.id}/members/${m.user_id}`, { method: "DELETE" }); route(); } catch (e) { fail(e); } })) : null))),
@@ -662,6 +664,98 @@ function teamsCard(teams) {
     }),
     h("div", { class: "row", style: { borderTop: teams.length ? "1px solid var(--line)" : "0", paddingTop: teams.length ? "12px" : "0" } }, name,
       actionBtn("Создать команду", "", async () => { try { await api("/teams", { method: "POST", body: { name: name.value } }); route(); } catch (e) { fail(e); } })));
+}
+
+// ------------------------------------------------------------------ тариф
+const PLAN_NAME = { free: "Бесплатный", pro: "Про", team: "Команда", enterprise: "Корпоративный" };
+const rub = (n) => new Intl.NumberFormat(lang === "en" ? "en-US" : "ru-RU").format(n) + " ₽";
+const day = (t) => new Date(t * 1000).toLocaleDateString(lang === "en" ? "en-GB" : "ru-RU");
+
+function planFeatures(p) {
+  if (p.id === "enterprise") return ["Без лимитов на проекты и прогоны", "Установка в вашем контуре или выделенный сервер",
+    "Модель сервиса или своя модель", "Поддержка и соглашение об уровне сервиса"];
+  return [
+    plural(p.projects, "проект", "проекта", "проектов"), `${p.runs_per_day} прогонов в сутки`,
+    `${plural(p.extractions_per_day, "сборка", "сборки", "сборок")} пакета из документов в сутки`,
+    p.server_model ? "Модель сервиса: извлечение графа и LLM-судья" : "Модель — только со своим ключом",
+    `до ${p.max_repeats} повторов прогона`,
+    p.kind === "team" ? `команда до ${p.team_members} участников, ${p.team_runs_per_day} прогонов команды в сутки` : `команда до ${p.team_members} участников`,
+  ];
+}
+
+async function viewBilling() {
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const [b, catalog] = await Promise.all([api("/billing"), api("/billing/plans")]);
+  if (!b.enabled) return page("billing", head("Тариф"), h("div", { class: "card empty" }, h("p", {}, "На этом сервере тарифы не включены — все возможности доступны.")));
+  let period = "month";
+  const out = h("div"), grid = h("div", { class: "grid cols-4" });
+  const status = h("div");
+  const paymentId = params.get("payment");
+  if (paymentId) {
+    const show = async (tries) => {
+      const p = await api("/billing/payments/" + paymentId);
+      if (p.status === "succeeded") { clear(status).append(h("div", { class: "note ok" }, `Оплата прошла: тариф «${PLAN_NAME[p.plan]}» подключён.`)); if (tries < 6) route(); return; }
+      if (p.status === "canceled") return clear(status).append(h("div", { class: "note warn" }, "Платёж отменён — деньги не списаны."));
+      clear(status).append(h("div", { class: "note" }, "Ждём подтверждения оплаты от платёжного сервиса…"));
+      if (tries > 0) setTimeout(() => show(tries - 1).catch(() => {}), 3000);
+    };
+    show(10).catch((e) => clear(status).append(errorNote(e)));
+    history.replaceState(null, "", "#/billing");
+  }
+  const adminTeams = b.teams.filter((t) => t.role === "admin");
+  const teamSel = h("select", { "aria-label": "Команда", style: { width: "100%" } }, adminTeams.map((t) => h("option", { value: t.id }, t.name)));
+  const buy = async (plan, teamId) => {
+    try {
+      const r = await api("/billing/checkout", { method: "POST", body: { plan, period, team_id: teamId || undefined } });
+      location.href = r.confirmation_url;
+    } catch (e) { clear(out).append(errorNote(e)); }
+  };
+  const draw = () => {
+    clear(grid).append(catalog.plans.map((p) => {
+      const price = p.id === "free" ? "0 ₽" : p.id === "enterprise" ? `от ${rub(p.price_year)} в год` :
+        period === "month" ? `${rub(p.price_month)} в месяц` : `${rub(p.price_year)} в год`;
+      const mine = p.kind === "user" && b.plan.id === p.id;
+      let action = null;
+      if (p.id === "pro") action = actionBtn(mine ? "Продлить" : "Оплатить", "primary", () => buy("pro"));
+      if (p.id === "team") action = adminTeams.length ? h("div", { class: "stack", style: { gap: "6px" } }, teamSel, actionBtn("Оплатить для команды", "primary", () => buy("team", teamSel.value)))
+        : h("div", { class: "hint" }, "Сначала создайте команду в разделе «Аккаунт и API» — оплатить тариф может её администратор.");
+      if (p.id === "enterprise") action = b.sales_email ? h("a", { class: "btn", href: `mailto:${b.sales_email}?subject=AI%20Eval%20Enterprise` }, "Написать нам")
+        : h("div", { class: "hint" }, "Установка в вашем контуре, без лимитов, с поддержкой — по запросу.");
+      return h("div", { class: "card stack" + (mine ? " pick" : ""), style: { alignContent: "start" }, "aria-current": mine ? "true" : null },
+        h("div", {}, h("h3", {}, PLAN_NAME[p.id]), h("div", { class: "kpi-value", style: { fontSize: "22px", fontWeight: 600 } }, price),
+          p.id === "pro" || p.id === "team" ? h("div", { class: "hint" }, period === "year" ? "Два месяца в подарок" : `или ${rub(p.price_year)} в год`) : null),
+        h("ul", { class: "facts small" }, planFeatures(p).map((f) => h("li", {}, f))),
+        mine ? h("span", { class: "badge ok", style: { justifySelf: "start" } }, "Ваш тариф") : null, action);
+    }));
+  };
+  const periods = h("div", { class: "row", role: "radiogroup", "aria-label": "Период оплаты" });
+  const drawPeriods = () => clear(periods).append([["month", "Помесячно"], ["year", "На год"]].map(([id, label]) =>
+    h("button", { class: "btn sm" + (period === id ? " primary" : ""), type: "button", role: "radio", "aria-checked": String(period === id), onclick: () => { period = id; drawPeriods(); draw(); } }, label)));
+  drawPeriods(); draw();
+  const u = b.usage;
+  const meter = (label, used, limit) => h("div", { class: "stack", style: { gap: "4px" } }, h("div", { class: "row spread small" }, h("span", {}, label), h("span", { class: "muted" }, `${used} / ${limit}`)),
+    h("div", { class: "meter", role: "progressbar", "aria-valuenow": String(used), "aria-valuemax": String(limit), "aria-label": label }, h("span", { style: { width: Math.min(100, Math.round(used / Math.max(1, limit) * 100)) + "%" } })));
+  const STATUS = { pending: "ожидает оплаты", succeeded: "оплачен", canceled: "отменён" };
+  page("billing", head("Тариф и оплата"),
+    h("div", { class: "stack" }, status,
+      b.provider === "stub" ? h("div", { class: "note warn" }, "Тестовый режим оплаты: магазин ЮKassa не подключён, деньги не списываются.") : null,
+      h("div", { class: "card stack" },
+        h("div", { class: "row spread" }, h("h3", {}, `Ваш тариф: ${PLAN_NAME[b.plan.id]}`),
+          b.paid_until ? h("span", { class: "small muted" }, `оплачен до ${day(b.paid_until)}`) : null),
+        b.effective !== b.plan.id ? h("div", { class: "hint" }, `Через команду вам доступен тариф «${PLAN_NAME[b.effective]}».`) : null,
+        h("div", { class: "grid cols-3" }, meter("Прогонов за сутки", u.runs_today, u.runs_per_day), meter("Проектов", u.projects, u.projects_limit),
+          meter("Сборок пакета за сутки", u.extractions_today, u.extractions_per_day)),
+        b.teams.length ? h("ul", { class: "facts small" }, b.teams.map((t) => h("li", {}, `Команда «${t.name}»: ${PLAN_NAME[t.plan]}`,
+          t.paid_until ? ` — оплачен до ${day(t.paid_until)}` : "", ` · до ${t.members_limit} участников, ${t.runs_per_day} прогонов в сутки`))) : null),
+      h("div", { class: "row spread" }, h("h2", {}, "Тарифы"), periods),
+      out, grid,
+      h("p", { class: "hint" }, "Оплата картой, через СБП или ЮMoney на странице ЮKassa. Тариф продлевается вручную: без автосписаний.",
+        b.offer_url ? h("span", {}, " ", "Оплачивая, вы принимаете условия ", h("a", { href: b.offer_url, target: "_blank", rel: "noopener" }, "оферты"), ".") : null),
+      b.payments.length ? h("div", { class: "card pad0" }, h("h3", { style: { padding: "12px" } }, "Платежи"),
+        h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Когда"), h("th", {}, "Тариф"), h("th", {}, "Период"), h("th", { class: "right" }, "Сумма"), h("th", {}, "Статус"))),
+          h("tbody", {}, b.payments.map((p) => h("tr", {}, h("td", { class: "nowrap" }, when(p.created_at)), h("td", {}, PLAN_NAME[p.plan]),
+            h("td", {}, p.period === "month" ? "месяц" : "год"), h("td", { class: "right nowrap" }, rub(p.amount)),
+            h("td", {}, h("span", { class: "badge" + (p.status === "succeeded" ? " ok" : p.status === "canceled" ? "" : " warn") }, STATUS[p.status] || p.status)))))))) : null));
 }
 
 async function viewAccount() {
@@ -716,7 +810,7 @@ async function viewExtract(eid) {
   const drawLlm = () => {
     clear(llmBox);
     if (mode !== "llm") return llmBox.append(h("div", { class: "note warn" }, "Без модели сервис распознаёт только явные формулировки: «входит в состав», «руководит», «расположен в», «принадлежит», «поставщик». Подходит для проверки и для закрытых контуров; для реальных документов лучше режим с моделью."));
-    const srcs = [opts.server_llm ? ["server", `Модель сервиса: ${opts.server_model}`] : null, ["anthropic", "Claude — свой ключ Anthropic API"], ["openai", "OpenAI — свой ключ OpenAI API"], ["openai_compatible", "Своя модель: OpenAI-совместимый сервер (Ollama, vLLM…)"]].filter(Boolean);
+    const srcs = [opts.server_llm ? ["server", `Модель сервиса: ${opts.server_model}` + (opts.server_llm_needs_plan ? " — на тарифе «Про»" : "")] : null, ["anthropic", "Claude — свой ключ Anthropic API"], ["openai", "OpenAI — свой ключ OpenAI API"], ["openai_compatible", "Своя модель: OpenAI-совместимый сервер (Ollama, vLLM…)"]].filter(Boolean);
     llmBox.append(h("div", { class: "stack" },
       h("label", { class: "field" }, "Какая модель читает документы",
         h("select", { onchange: (e) => { source = e.target.value; drawLlm(); } }, srcs.map(([v, t]) => h("option", { value: v, selected: v === source }, t)))),
@@ -899,6 +993,7 @@ async function route() {
     if (parts[0] === "packs") return parts[1] ? await viewPack(decodeURIComponent(parts[1])) : await viewPacks();
     if (parts[0] === "extract") return await viewExtract(parts[1]);
     if (parts[0] === "account") return await viewAccount();
+    if (parts[0] === "billing") return await viewBilling();
     page(null, h("div", { class: "card empty" }, h("h2", {}, "Страница не найдена"), h("a", { class: "btn primary", href: "#/" }, "К проектам")));
   } catch (e) {
     if (e.status === 401) { S.user = null; sessionStorage.setItem("aieval-next", location.hash); go("#/login"); return viewLogin(); }

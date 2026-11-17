@@ -15,17 +15,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .config import Settings
 from .connectors import KINDS, PRESETS, ConnectorError, make_connector, normalize_http_config, public_config
+from .billing import PLANS, Billing, PaymentError
 from .db import connect, dumps, dumps_z, loads, new_id, now
 from .generators import CATEGORIES
 from .i18n import english, wants_english
 from .jobs import Extractor, Janitor, file_text
-from .llm import DEFAULT_CLAUDE_MODEL, PROVIDERS, LLMConfig, make_llm
+from .llm import DEFAULT_CLAUDE_MODEL, PROVIDERS, ClientCache, LLMConfig, make_llm
 from .mailer import Mailer
 from .packs import Pack, PackError, PackRegistry, load_custom, merge_settings, parse_overlay
 from .runner import INSERT_RESULT, Runner, finalize, result_row
@@ -76,6 +77,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         secret = key_file.read_text().strip()
     box = SecretBox(secret)
     registry = PackRegistry(cfg.packs_dir)
+    llm_factory = ClientCache(llm_factory, LLMConfig(cfg.extract_provider, cfg.extract_model, cfg.extract_api_key,
+                                                     cfg.extract_base_url) if cfg.extract_provider else None)
     def judge_factory(params: dict, key: str):
         return llm_factory(LLMConfig(params["provider"], params.get("model", ""), api_key=key,
                                      base_url=params.get("base_url", "")), cfg.allow_private_targets)
@@ -83,6 +86,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     runner = Runner(db, box, cfg.allow_private_targets, cfg.max_response_bytes, cfg.run_workers, cfg.run_timeout, judge_factory)
     extractor = Extractor(db, box, cfg.allow_private_targets, llm_factory)
     janitor = Janitor(db, cfg.guest_ttl_days, cfg.run_timeout, cfg.run_retention_days)
+    billing = Billing(db, cfg, lambda: cfg.public_url or "http://localhost:8080")
     mailer = Mailer(cfg)
     limiter = RateLimiter()               # общий лимит запросов к API: в памяти процесса
     shared_limiter = SharedRateLimiter(db)  # вход, регистрация, письма: общий на все процессы и экземпляры
@@ -100,11 +104,13 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         runner.stop()
         extractor.stop()
         janitor.stop()
+        llm_factory.close()
+        billing.close()
         db.close()
 
     app = FastAPI(title="AI Eval", version=__version__, lifespan=lifespan, docs_url="/v1/docs", openapi_url="/v1/openapi.json")
     app.state.db, app.state.runner, app.state.registry, app.state.cfg = db, runner, registry, cfg
-    app.state.mailer, app.state.janitor, app.state.extractor = mailer, janitor, extractor
+    app.state.mailer, app.state.janitor, app.state.extractor, app.state.billing = mailer, janitor, extractor, billing
 
     en = english(str(cfg.web_dir))
 
@@ -212,8 +218,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         return {"id": u["id"], "email": u["email"], "is_guest": bool(u["is_guest"]),
                 "email_verified": bool(u["email_verified"]),
                 "must_verify": bool(cfg.require_verified_email and not u["is_guest"] and not u["email_verified"]),
-                "limits": {"runs_per_day": cfg.guest_runs_per_day if u["is_guest"] else cfg.user_runs_per_day,
-                           "projects": cfg.guest_projects if u["is_guest"] else cfg.user_projects}}
+                "limits": {"runs_per_day": user_runs_limit(u),
+                           "projects": cfg.guest_projects if u["is_guest"] else
+                           billing.user_plan(u).projects if billing.enabled else cfg.user_projects},
+                **({"plan": billing.user_plan(u).id} if billing.enabled and not u["is_guest"] else {})}
 
     def open_session(response: Response, user_id: str) -> str:
         token = new_token("s_")
@@ -278,7 +286,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 "allow_private_targets": cfg.allow_private_targets, "public_url": cfg.public_url,
                 "terms_url": cfg.terms_url, "privacy_url": cfg.privacy_url, "contact_email": cfg.contact_email,
                 "mail_enabled": mailer.enabled, "require_verified_email": cfg.require_verified_email,
-                "server_llm": bool(cfg.extract_provider)}
+                "server_llm": bool(cfg.extract_provider), "billing": billing.enabled}
 
     @app.post("/v1/auth/register")
     def register(request: Request, response: Response, body: dict = Body(...)):
@@ -567,7 +575,16 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                 "projects": db.one("SELECT COUNT(*) c FROM projects WHERE team_id=?", team_id)["c"],
                 "runs_today": db.one("SELECT COUNT(*) c FROM runs r JOIN projects p ON p.id=r.project_id WHERE p.team_id=? AND r.created_at>?",
                                      team_id, now() - 86400)["c"],
-                "runs_per_day": cfg.team_runs_per_day}
+                "runs_per_day": team_runs_limit(team_id),
+                **({"billing": billing.view("team", team_id), "members_limit": team_members_limit(team_id)} if billing.enabled else {})}
+
+    def team_runs_limit(team_id: str) -> int:
+        if not billing.enabled:
+            return cfg.team_runs_per_day
+        return (billing.team_plan(team_id) or PLANS["free"]).team_runs_per_day
+
+    def team_members_limit(team_id: str) -> int:
+        return (billing.team_plan(team_id) or PLANS["free"]).team_members if billing.enabled else 100
 
     def admins(team_id: str) -> int:
         return db.one("SELECT COUNT(*) c FROM team_members WHERE team_id=? AND role='admin'", team_id)["c"]
@@ -600,6 +617,15 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             err(422, "Роль: admin, editor или viewer")
         email = str(body.get("email") or "").strip().lower()
         other = db.one("SELECT * FROM users WHERE email=? AND is_guest=0", email)
+        already = other and db.one("SELECT 1 FROM team_members WHERE team_id=? AND user_id=?", team_id, other["id"])
+        if billing.enabled and not already and not db.one("SELECT 1 FROM team_invites WHERE team_id=? AND email=?", team_id, email):
+            seats = (db.one("SELECT COUNT(*) c FROM team_members WHERE team_id=?", team_id)["c"]
+                     + db.one("SELECT COUNT(*) c FROM team_invites WHERE team_id=?", team_id)["c"])
+            limit = team_members_limit(team_id)
+            if seats >= limit and not billing.team_plan(team_id):
+                err(402, f"В команде без тарифа «Команда» — до {limit} участников вместе с приглашёнными", upgrade="team")
+            if seats >= limit:
+                err(402, f"Достигнут лимит участников по тарифу команды ({limit})", upgrade="enterprise")
         if not other:
             # Аккаунта ещё нет: сохраняем приглашение — оно сработает, когда человек зарегистрируется с этой почтой
             if not EMAIL_RE.match(email):
@@ -657,6 +683,127 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         db.x("DELETE FROM teams WHERE id=?", team_id)
         return {"ok": True}
 
+    # --------------------------------------------------------------- billing
+    def payment_view(p) -> dict:
+        return {"id": p["id"], "plan": p["plan"], "period": p["period"], "amount": p["amount"] / 100, "status": p["status"],
+                "owner_kind": p["owner_kind"], "owner_id": p["owner_id"], "created_at": p["created_at"], "paid_at": p["paid_at"]}
+
+    def paid(payment) -> None:
+        """Платёж прошёл: запись в журнал команды или в журнал без проекта."""
+        payer = db.one("SELECT * FROM users WHERE id=?", payment["user_id"]) or {"id": payment["user_id"], "email": payment["user_email"]}
+        plan = PLANS[payment["plan"]]
+        log_event(payer, "billing.paid", team_id=payment["owner_id"] if payment["owner_kind"] == "team" else None,
+                  detail=f"{plan.name} · {'1 мес.' if payment['period'] == 'month' else '1 год'} · {payment['amount'] // 100} ₽")
+
+    def sync_payment(payment, strict: bool = False) -> str:
+        """strict — ошибку сверки с провайдером не глотать (уведомление ЮKassa должно прийти повторно)."""
+        before = payment["status"]
+        try:
+            status = billing.sync(payment)
+        except PaymentError:
+            if strict:
+                raise
+            return before
+        if before == "pending" and status == "succeeded":
+            paid(payment)
+        return status
+
+    @app.get("/v1/billing/plans")
+    def billing_plans():
+        """Тарифы для страницы цен: открыто без входа."""
+        return {"enabled": billing.enabled, "currency": "RUB", "offer_url": cfg.offer_url, "sales_email": cfg.sales_email,
+                "plans": [p.public() for p in PLANS.values()]}
+
+    @app.get("/v1/billing")
+    def billing_overview(user=User):
+        if not billing.enabled:
+            return {"enabled": False}
+        for p in db.q("SELECT * FROM payments WHERE user_id=? AND status='pending' AND created_at>? ORDER BY created_at DESC LIMIT 3",
+                      user["id"], now() - 86400):
+            sync_payment(p)   # на случай, если уведомление ЮKassa не дошло
+        plan = billing.user_plan(user)
+        teams = [{"id": t["id"], "name": t["name"], "role": t["role"], **billing.view("team", t["id"]),
+                  "runs_per_day": team_runs_limit(t["id"]), "members_limit": team_members_limit(t["id"])}
+                 for t in db.q("SELECT t.id, t.name, m.role FROM teams t JOIN team_members m ON m.team_id=t.id WHERE m.user_id=? "
+                               "ORDER BY t.created_at", user["id"])]
+        return {"enabled": True, "provider": cfg.billing_provider, "offer_url": cfg.offer_url, "sales_email": cfg.sales_email,
+                "plan": plan.public(), "paid_until": billing.view("user", user["id"])["paid_until"],
+                "effective": billing.plan_for(user).id,
+                "usage": {"runs_today": db.one("SELECT COUNT(*) c FROM runs WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"],
+                          "runs_per_day": user_runs_limit(user),
+                          "projects": db.one("SELECT COUNT(*) c FROM projects WHERE user_id=?", user["id"])["c"],
+                          "projects_limit": plan.projects,
+                          "extractions_today": db.one("SELECT COUNT(*) c FROM extractions WHERE user_id=? AND created_at>?",
+                                                      user["id"], now() - 86400)["c"],
+                          "extractions_per_day": extractions_limit(user)},
+                "teams": teams,
+                "payments": [payment_view(p) for p in db.q("SELECT * FROM payments WHERE user_id=? ORDER BY created_at DESC LIMIT 20", user["id"])]}
+
+    @app.post("/v1/billing/checkout")
+    def billing_checkout(body: dict = Body(...), user=User):
+        if not billing.enabled:
+            err(404, "Оплата на этом сервере не включена")
+        if user["is_guest"]:
+            err(403, "Оплата доступна после регистрации")
+        team_id = str(body.get("team_id") or "") or None
+        if team_id:
+            team_role(user, team_id, admin=True)
+        try:
+            return billing.checkout(user, str(body.get("plan") or ""), str(body.get("period") or "month"), team_id)
+        except PaymentError as ex:
+            err(422 if "тариф" in str(ex).lower() or "период" in str(ex).lower() else 502, str(ex))
+
+    @app.get("/v1/billing/payments/{payment_id}")
+    def billing_payment(payment_id: str, user=User):
+        p = db.one("SELECT * FROM payments WHERE id=? AND user_id=?", payment_id, user["id"])
+        if not p:
+            err(404, "Платёж не найден")
+        sync_payment(p)
+        return payment_view(db.one("SELECT * FROM payments WHERE id=?", payment_id))
+
+    @app.post("/v1/billing/yookassa")
+    def yookassa_webhook(body: dict = Body(...)):
+        """Уведомление ЮKassa. Телу не верим: статус и сумму перепроверяем запросом к ЮKassa."""
+        if not billing.enabled or cfg.billing_provider != "yookassa":
+            err(404, "Не найдено")
+        provider_id = str(((body or {}).get("object") or {}).get("id") or "")
+        p = db.one("SELECT * FROM payments WHERE provider_id=?", provider_id) if provider_id else None
+        if p:
+            try:
+                sync_payment(p, strict=True)
+            except PaymentError:
+                err(503, "Повторите позже")   # ЮKassa повторит уведомление
+        return {"ok": True}
+
+    STUB_PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Тестовая оплата</title><style>body{{font:16px system-ui;max-width:420px;margin:60px auto;padding:0 16px}}
+button{{font:inherit;padding:10px 18px;margin-right:8px;border-radius:8px;border:1px solid #888;cursor:pointer}}
+.pay{{background:#1f6feb;color:#fff;border-color:#1f6feb}}</style>
+<h1>Тестовая оплата</h1><p>Магазин ЮKassa не подключён — это заглушка для проверки. Деньги не списываются.
+<br><small>Test payment: no YooKassa shop is connected, no money is charged.</small></p>
+<p><b>{description}</b><br>{amount} ₽</p>
+<form method="post"><button class="pay" name="action" value="pay">Оплатить</button><button name="action" value="cancel">Отменить</button></form>"""
+
+    @app.get("/v1/billing/stub/{payment_id}", response_class=HTMLResponse)
+    def stub_page(payment_id: str):
+        p = db.one("SELECT * FROM payments WHERE id=? AND provider='stub'", payment_id)
+        if not p or not billing.enabled or cfg.billing_provider != "stub":
+            err(404, "Платёж не найден")
+        plan = PLANS[p["plan"]]
+        return STUB_PAGE.format(description=f"AI Eval, тариф «{plan.name}», {'1 месяц' if p['period'] == 'month' else '1 год'}",
+                                amount=p["amount"] // 100)
+
+    @app.post("/v1/billing/stub/{payment_id}")
+    async def stub_pay(payment_id: str, request: Request):
+        p = db.one("SELECT * FROM payments WHERE id=? AND provider='stub'", payment_id)
+        if not p or not billing.enabled or cfg.billing_provider != "stub":
+            err(404, "Платёж не найден")
+        form = (await request.body()).decode()
+        db.x("UPDATE payments SET provider_status=? WHERE id=? AND status='pending'",
+             "succeeded" if "action=pay" in form else "canceled", payment_id)
+        sync_payment(db.one("SELECT * FROM payments WHERE id=?", payment_id))
+        return RedirectResponse(f"/app#/billing?payment={payment_id}", status_code=303)
+
     # ----------------------------------------------------------- extractions
     def server_llm_for(user) -> bool:
         return bool(cfg.extract_provider) and (not user["is_guest"] or cfg.allow_guest_server_llm)
@@ -680,7 +827,13 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         return {"server_llm": server_llm_for(user), "server_provider": cfg.extract_provider if server_llm_for(user) else "",
                 "server_model": (cfg.extract_model or (DEFAULT_CLAUDE_MODEL if cfg.extract_provider == "anthropic" else "")) if server_llm_for(user) else "",
                 "providers": PROVIDERS, "default_claude_model": DEFAULT_CLAUDE_MODEL, "max_chars": cfg.max_extract_chars,
-                "per_day": cfg.guest_extractions_per_day if user["is_guest"] else cfg.user_extractions_per_day}
+                "per_day": extractions_limit(user),
+                "server_llm_needs_plan": bool(server_llm_for(user)) and not billing.server_model_allowed(user)}
+
+    def extractions_limit(user) -> int:
+        if user["is_guest"]:
+            return cfg.guest_extractions_per_day
+        return billing.plan_for(user).extractions_per_day if billing.enabled else cfg.user_extractions_per_day
 
     @app.get("/v1/extractions")
     def list_extractions(user=User):
@@ -689,7 +842,7 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
     @app.post("/v1/extractions", status_code=202)
     def create_extraction(body: dict = Body(...), user=User):
         """Собрать доменный пакет из документов пользователя."""
-        limit = cfg.guest_extractions_per_day if user["is_guest"] else cfg.user_extractions_per_day
+        limit = extractions_limit(user)
         if db.one("SELECT COUNT(*) c FROM extractions WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"] >= limit:
             err(429, f"Дневной лимит извлечений исчерпан ({limit})")
         documents = []
@@ -727,6 +880,9 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
                                "base_url": str(own.get("base_url") or "")[:500] if own["provider"] == "openai_compatible" else ""})
                 secret = box.seal(str(own["api_key"])) if own.get("api_key") else None
             elif server_llm_for(user):
+                if not billing.server_model_allowed(user):
+                    err(402, "Модель сервиса доступна на тарифах «Про» и «Команда». Укажите свой ключ, выберите режим без модели или повысьте тариф",
+                        upgrade="pro")
                 params.update({"provider": cfg.extract_provider, "model": cfg.extract_model, "base_url": cfg.extract_base_url})
                 secret = box.seal(cfg.extract_api_key) if cfg.extract_api_key else None
             else:
@@ -833,8 +989,10 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
 
     @app.post("/v1/projects", status_code=201)
     def create_project(body: dict = Body(...), user=User):
-        limit = cfg.guest_projects if user["is_guest"] else cfg.user_projects
+        limit = cfg.guest_projects if user["is_guest"] else billing.user_plan(user).projects if billing.enabled else cfg.user_projects
         if db.one("SELECT COUNT(*) c FROM projects WHERE user_id=?", user["id"])["c"] >= limit:
+            if not user["is_guest"] and billing.enabled and billing.user_plan(user).id == "free":
+                err(402, f"Достигнут лимит проектов ({limit}). До {PLANS['pro'].projects} проектов — на тарифе «Про»", upgrade="pro")
             err(409, f"Достигнут лимит проектов ({limit})" +
                 (". Зарегистрируйтесь, чтобы создать больше" if user["is_guest"] else ""))
         pack = resolve_pack(user, str(body.get("pack_id") or ""))
@@ -1095,17 +1253,31 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         get_project(user, p["id"], write=write)
         return r
 
+    def user_runs_limit(user) -> int:
+        if user["is_guest"]:
+            return cfg.guest_runs_per_day
+        return billing.user_plan(user).runs_per_day if billing.enabled else cfg.user_runs_per_day
+
     def check_quota(user, project=None):
-        limit = cfg.guest_runs_per_day if user["is_guest"] else cfg.user_runs_per_day
-        used = db.one("SELECT COUNT(*) c FROM runs WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"]
-        if used >= limit:
-            err(429, f"Дневной лимит прогонов исчерпан ({limit})" +
-                (". Зарегистрируйтесь, чтобы увеличить лимит" if user["is_guest"] else ""))
-        if project is not None and project["team_id"]:
+        team_id = project["team_id"] if project is not None else None
+        # прогоны в проекте оплаченной команды идут в счёт команды, а не личного лимита
+        if not (billing.enabled and billing.team_plan(team_id)):
+            limit = user_runs_limit(user)
+            used = db.one("SELECT COUNT(*) c FROM runs WHERE user_id=? AND created_at>?", user["id"], now() - 86400)["c"]
+            if used >= limit:
+                if user["is_guest"]:
+                    err(429, f"Дневной лимит прогонов исчерпан ({limit}). Зарегистрируйтесь, чтобы увеличить лимит")
+                if billing.enabled and billing.user_plan(user).id == "free":
+                    err(429, f"Дневной лимит прогонов исчерпан ({limit}). Больше прогонов — на тарифе «Про»", upgrade="pro")
+                err(429, f"Дневной лимит прогонов исчерпан ({limit})")
+        if team_id:
+            limit = team_runs_limit(team_id)
             team_used = db.one("SELECT COUNT(*) c FROM runs r JOIN projects p ON p.id=r.project_id "
-                               "WHERE p.team_id=? AND r.created_at>?", project["team_id"], now() - 86400)["c"]
-            if team_used >= cfg.team_runs_per_day:
-                err(429, f"Дневной лимит прогонов команды исчерпан ({cfg.team_runs_per_day})")
+                               "WHERE p.team_id=? AND r.created_at>?", team_id, now() - 86400)["c"]
+            if team_used >= limit:
+                if billing.enabled and not billing.team_plan(team_id):
+                    err(429, f"Дневной лимит прогонов команды исчерпан ({limit}). Больше прогонов — на тарифе «Команда»", upgrade="team")
+                err(429, f"Дневной лимит прогонов команды исчерпан ({limit})")
 
     def narrowed_suite(user, project, body: dict) -> dict:
         _, suite = build_suite(user, project)
@@ -1132,6 +1304,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
         check_quota(user, project)
         suite = narrowed_suite(user, project, body)
         repeats = max(1, min(int(body.get("repeats") or 1), 5))
+        if billing.enabled and repeats > billing.plan_for(user, project["team_id"]).max_repeats:
+            err(402, f"Повторов на бесплатном тарифе — не больше {PLANS['free'].max_repeats}. До 5 повторов — на тарифе «Про»", upgrade="pro")
         options, secret = {"repeats": repeats, "pack": {k: suite[k] for k in ("pack_id", "pack_name", "settings")}}, None
         if body.get("judge"):
             # Судья — модель сервиса либо ключ Anthropic, переданный с этим запросом (удаляется по завершении прогона)
@@ -1139,6 +1313,8 @@ def create_app(cfg: Settings | None = None, llm_factory=make_llm) -> FastAPI:
             if own_key:
                 options["judge"], secret = {"provider": "anthropic", "model": ""}, box.seal(own_key)
             elif server_llm_for(user):
+                if not billing.server_model_allowed(user, project["team_id"]):
+                    err(402, "Модель сервиса доступна на тарифах «Про» и «Команда». Передайте свой ключ или повысьте тариф", upgrade="pro")
                 options["judge"] = {"provider": cfg.extract_provider, "model": cfg.extract_model, "base_url": cfg.extract_base_url}
                 secret = box.seal(cfg.extract_api_key) if cfg.extract_api_key else None
             else:

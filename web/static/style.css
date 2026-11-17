@@ -194,3 +194,6 @@ main.help { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 3
 #doc p, #doc li { line-height: 1.6; } #doc ul, #doc ol { padding-left: 22px; margin: 0 0 12px; } #doc li { margin-bottom: 4px; }
 #doc .tablewrap, #doc pre, #doc .note { margin: 0 0 14px; }
 @media (max-width: 820px) { main.help { grid-template-columns: 1fr; } #toc { position: static; } }
+/* шкала использования тарифа */
+.meter { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }

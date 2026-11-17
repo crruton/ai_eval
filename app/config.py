@@ -74,6 +74,17 @@ class Settings:
         self.guest_extractions_per_day = int(env("GUEST_EXTRACTIONS_PER_DAY", "3"))
         self.allow_guest_server_llm = _bool("ALLOW_GUEST_SERVER_LLM", False)
 
+        # Тарифы и оплата (ЮKassa). Выключено — лимиты из настроек выше, все возможности доступны.
+        self.billing_enabled = _bool("BILLING_ENABLED", False)
+        self.billing_provider = env("BILLING_PROVIDER", "yookassa" if env("YOOKASSA_SHOP_ID") else "stub").lower()
+        self.yookassa_shop_id = env("YOOKASSA_SHOP_ID", "")
+        self.yookassa_secret_key = env("YOOKASSA_SECRET_KEY", "")
+        self.yookassa_api_url = env("YOOKASSA_API_URL", "https://api.yookassa.ru/v3")
+        self.yookassa_receipts = _bool("YOOKASSA_RECEIPTS", False)        # чеки по 54-ФЗ через ЮKassa
+        self.yookassa_vat_code = int(env("YOOKASSA_VAT_CODE", "1"))       # 1 — без НДС
+        self.offer_url = env("OFFER_URL", "")                              # публичная оферта
+        self.sales_email = env("SALES_EMAIL", "") or env("CONTACT_EMAIL", "")
+
     def production_problems(self) -> list[str]:
         """Что мешает считать конфигурацию боевой. Пустой список — можно запускать."""
         if self.env != "production":
@@ -87,6 +98,13 @@ class Settings:
             problems.append("SECURE_COOKIE: должно быть true (cookie сессии только по HTTPS)")
         if self.allow_private_targets:
             problems.append("ALLOW_PRIVATE_TARGETS: в публичном сервисе должно быть false (защита от SSRF)")
+        if self.billing_enabled:
+            if self.billing_provider != "yookassa":
+                problems.append("BILLING_PROVIDER: тестовая оплата (stub) в продакшене запрещена — задайте YOOKASSA_SHOP_ID")
+            elif not (self.yookassa_shop_id and self.yookassa_secret_key):
+                problems.append("YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY: нужны для приёма оплаты")
+            if not self.offer_url:
+                problems.append("OFFER_URL: для приёма оплаты нужна публичная оферта")
         return problems
 
 

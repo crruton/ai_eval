@@ -1,0 +1,13 @@
+{
+  "kind": "http",
+  "name": "Наш RAG (стенд)",
+  "config": {
+    "url": "https://rag.internal.example.com/api/ask",
+    "headers": {"Authorization": "Bearer <токен RAG>"},
+    "body": "{\"question\": \"{{question}}\"}",
+    "answer_path": "answer",
+    "contexts_path": "contexts",
+    "concurrency": 4,
+    "timeout": 30
+  }
+}

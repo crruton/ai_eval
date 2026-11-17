@@ -1,0 +1,37 @@
+# Стенд для многочасового прогона (N-14): сервис в 4 процесса, имитация RAG и заглушка модели.
+#
+#   docker compose -f deploy/soak/docker-compose.soak.yml up -d --build
+#   python tools/soak.py --url http://localhost:8080 --hours 4 --users 40 --rag-url http://mock-rag:9100/ask \
+#       --judge-share 0.1 --extract-every 600 --metrics-token soak --container soak-aieval-1
+#
+# Настоящая модель вместо заглушки: задайте SOAK_EXTRACT_PROVIDER, SOAK_EXTRACT_API_KEY, SOAK_EXTRACT_MODEL
+# и пустой SOAK_EXTRACT_BASE_URL. Настоящий RAG: не нужен mock-rag, подключение — файлом (--target-file).
+name: soak
+services:
+  aieval:
+    build: {context: ../.., dockerfile: deploy/Dockerfile}
+    ports: ["8080:8080"]
+    environment:
+      SECRET_KEY: soak-bench-secret-key-not-for-production-0001
+      WEB_CONCURRENCY: "4"
+      RATE_LIMIT_SCALE: "1000"          # тысячи регистраций за час — нормальны для стенда, не для боя
+      ALLOW_PRIVATE_TARGETS: "true"     # RAG и модель — соседние контейнеры
+      METRICS_TOKEN: soak
+      USER_EXTRACTIONS_PER_DAY: "100000"
+      TEAM_RUNS_PER_DAY: "1000000"
+      ACCESS_LOG: errors
+      EXTRACT_PROVIDER: ${SOAK_EXTRACT_PROVIDER:-anthropic}
+      EXTRACT_API_KEY: ${SOAK_EXTRACT_API_KEY:-stub}
+      EXTRACT_MODEL: ${SOAK_EXTRACT_MODEL:-}
+      EXTRACT_BASE_URL: ${SOAK_EXTRACT_BASE_URL-http://mock-llm:8790}
+    volumes: [soak-data:/data]
+  mock-rag:
+    image: python:3.13-slim
+    command: python /src/tools/mock_rag.py --host 0.0.0.0 --port 9100 --latency ${SOAK_RAG_LATENCY:-0.3-2.5} --error-rate ${SOAK_RAG_ERRORS:-0.02}
+    volumes: [../..:/src:ro]
+  mock-llm:
+    image: python:3.13-slim
+    command: python /src/tools/mock_llm.py --host 0.0.0.0 --port 8790 --delay ${SOAK_LLM_DELAY:-1,4}
+    volumes: [../..:/src:ro]
+volumes:
+  soak-data:

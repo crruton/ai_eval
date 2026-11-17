@@ -121,6 +121,28 @@ MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS rate_events_by_key ON rate_events(key, at);
         """,
     },
+    # 7: тарифы и платежи. Платежи не ссылаются на пользователя внешним ключом: запись об оплате
+    # хранится и после удаления аккаунта (бухгалтерский учёт)
+    {
+        "sqlite": """
+        CREATE TABLE IF NOT EXISTS subscriptions (owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL, plan TEXT NOT NULL,
+          paid_until REAL NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (owner_kind, owner_id));
+        CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT, user_email TEXT, owner_kind TEXT NOT NULL,
+          owner_id TEXT NOT NULL, plan TEXT NOT NULL, period TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL,
+          provider TEXT NOT NULL, provider_id TEXT, provider_status TEXT, created_at REAL NOT NULL, paid_at REAL);
+        CREATE INDEX IF NOT EXISTS payments_by_owner ON payments(owner_kind, owner_id, created_at);
+        CREATE INDEX IF NOT EXISTS payments_by_provider ON payments(provider_id);
+        """,
+        "postgres": """
+        CREATE TABLE IF NOT EXISTS subscriptions (owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL, plan TEXT NOT NULL,
+          paid_until DOUBLE PRECISION NOT NULL, updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (owner_kind, owner_id));
+        CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT, user_email TEXT, owner_kind TEXT NOT NULL,
+          owner_id TEXT NOT NULL, plan TEXT NOT NULL, period TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL,
+          provider TEXT NOT NULL, provider_id TEXT, provider_status TEXT, created_at DOUBLE PRECISION NOT NULL, paid_at DOUBLE PRECISION);
+        CREATE INDEX IF NOT EXISTS payments_by_owner ON payments(owner_kind, owner_id, created_at);
+        CREATE INDEX IF NOT EXISTS payments_by_provider ON payments(provider_id);
+        """,
+    },
 ]
 
 
@@ -355,7 +377,8 @@ class PostgresDB:
 
 # Порядок переноса: сначала таблицы, на которые ссылаются другие
 COPY_ORDER = ["users", "sessions", "api_keys", "email_tokens", "custom_packs", "teams", "team_members", "team_invites",
-              "projects", "targets", "runs", "results", "extractions", "events", "rate_events"]
+              "projects", "targets", "runs", "results", "extractions", "events", "rate_events",
+              "subscriptions", "payments"]
 
 
 def copy_sqlite_to_postgres(source: DB, target: PostgresDB, chunk: int = 2000) -> dict[str, int]:

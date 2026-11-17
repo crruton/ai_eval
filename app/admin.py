@@ -9,6 +9,9 @@
     sweep                     убрать истёкшие сессии и брошенные гостевые аккаунты
     compact                   сжать наборы кейсов в старых прогонах и вернуть место на диске (VACUUM)
     copy-to-postgres PATH     перенести все данные из файла SQLite в PostgreSQL из DATABASE_URL (целевая база пустая)
+    grant-plan ВЛАДЕЛЕЦ ТАРИФ ДНЕЙ   выдать тариф вручную (договор, возврат, подарок); ВЛАДЕЛЕЦ — почта
+                              или team:<id команды>; ТАРИФ — pro, team, enterprise или free (снять тариф)
+    plans                     действующие тарифы и последние платежи
     check-config              проверить настройки для ENV=production
 """
 from __future__ import annotations
@@ -51,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{n:>10}  {table}")
         print("Готово. Запустите сервис с тем же SECRET_KEY, что был у установки на SQLite.")
         return 0
+    if cmd in ("grant-plan", "plans"):
+        return billing_command(cmd, args, connect(cfg))
     if cmd not in ("stats", "users", "set-password", "verify", "delete-user", "backup", "sweep", "compact"):
         print(__doc__)
         return 2
@@ -109,6 +114,49 @@ def main(argv: list[str] | None = None) -> int:
             db.x("DELETE FROM users WHERE id=?", user["id"])
             db.x("DELETE FROM runs WHERE user_id=?", user["id"])
             print("Аккаунт удалён")
+    return 0
+
+
+def billing_command(cmd: str, args: list[str], db) -> int:
+    from .billing import DAY, PLANS
+    if cmd == "plans":
+        for s in db.q("SELECT * FROM subscriptions WHERE paid_until>? ORDER BY paid_until", time.time()):
+            owner = s["owner_id"]
+            if s["owner_kind"] == "user":
+                u = db.one("SELECT email FROM users WHERE id=?", owner)
+                owner = u["email"] if u else owner
+            else:
+                t = db.one("SELECT name FROM teams WHERE id=?", owner)
+                owner = f"команда «{t['name']}» (team:{owner})" if t else f"team:{owner}"
+            print(f"{s['plan']:<11} до {time.strftime('%Y-%m-%d', time.localtime(s['paid_until']))}  {owner}")
+        for p in db.q("SELECT * FROM payments ORDER BY created_at DESC LIMIT 20"):
+            print(f"  платёж {time.strftime('%Y-%m-%d %H:%M', time.localtime(p['created_at']))}  {p['status']:<9} "
+                  f"{p['amount'] // 100:>7} ₽  {p['plan']}/{p['period']}  {p['user_email']}")
+        return 0
+    if len(args) < 4 or args[2] not in PLANS:
+        print("grant-plan ВЛАДЕЛЕЦ ТАРИФ ДНЕЙ, где ТАРИФ: " + ", ".join(PLANS))
+        return 2
+    who, plan, days = args[1], args[2], int(args[3])
+    if who.startswith("team:"):
+        kind, owner = "team", who[5:]
+        if not db.one("SELECT 1 FROM teams WHERE id=?", owner):
+            print("Команда не найдена:", owner)
+            return 1
+    else:
+        kind = "user"
+        u = db.one("SELECT id FROM users WHERE email=?", who.strip().lower())
+        if not u:
+            print("Пользователь не найден:", who)
+            return 1
+        owner = u["id"]
+    if (PLANS[plan].kind == "team") != (kind == "team") and plan != "free":
+        print("Тарифы team и enterprise выдаются команде (team:<id>), pro — пользователю")
+        return 2
+    until = time.time() + days * DAY if plan != "free" else time.time()
+    db.x("INSERT INTO subscriptions (owner_kind, owner_id, plan, paid_until, updated_at) VALUES (?,?,?,?,?) "
+         "ON CONFLICT (owner_kind, owner_id) DO UPDATE SET plan=excluded.plan, paid_until=excluded.paid_until, "
+         "updated_at=excluded.updated_at", kind, owner, plan, until, time.time())
+    print("Тариф снят" if plan == "free" else f"Тариф {plan} действует до {time.strftime('%Y-%m-%d', time.localtime(until))}")
     return 0
 
 

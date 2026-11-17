@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import random
 import statistics
 import threading
 import time
@@ -46,19 +47,27 @@ class User:
             self.stats.append((time.perf_counter() - t) * 1000)
         return data
 
-    def journey(self, pack: str, runs: int, done: list, rag_url: str = "", deadline: float = 0.0):
+    def journey(self, pack: str, runs: int, done: list, rag_url: str = "", deadline: float = 0.0,
+                target: dict | None = None, judge_share: float = 0.0, outcomes: list | None = None):
+        """target — подключение целиком (как в POST /projects/{id}/targets); judge_share — доля прогонов с LLM-судьёй."""
         try:
             self.call("/auth/register", {"email": f"load-{uuid.uuid4().hex[:12]}@example.com", "password": "load-test-password"})
             pid = self.call("/projects", {"pack_id": pack})["id"]
-            target = {"kind": "http", "config": {"url": rag_url, "body": '{"question": "{{question}}"}', "answer_path": "answer",
-                                                 "contexts_path": "contexts", "concurrency": 4, "timeout": 10}} if rag_url \
-                else {"kind": "demo_naive"}
+            if target is None:
+                target = {"kind": "http", "config": {"url": rag_url, "body": '{"question": "{{question}}"}', "answer_path": "answer",
+                                                     "contexts_path": "contexts", "concurrency": 4, "timeout": 10}} if rag_url \
+                    else {"kind": "demo_naive"}
             tid = self.call(f"/projects/{pid}/targets", target)["id"]
-            n = 0
-            while (time.time() < deadline) if deadline else (n < runs):
-                n += 1
+        except Exception as ex:  # noqa: BLE001
+            self.errors.append(type(ex).__name__)
+            return
+        n = 0
+        while (time.time() < deadline) if deadline else (n < runs):
+            n += 1
+            try:
                 started = time.perf_counter()
-                run = self.call(f"/projects/{pid}/runs", {"target_id": tid})
+                judged = judge_share > 0 and random.random() < judge_share
+                run = self.call(f"/projects/{pid}/runs", {"target_id": tid, **({"judge": True} if judged else {})})
                 while run["status"] in ("queued", "running"):
                     time.sleep(0.3)
                     run = self.call(f"/runs/{run['id']}")
@@ -66,8 +75,14 @@ class User:
                     self.errors.append("run " + run["status"])
                 self.call(f"/runs/{run['id']}/results")
                 done.append(time.perf_counter() - started)
-        except Exception as ex:  # noqa: BLE001
-            self.errors.append(type(ex).__name__)
+                if outcomes is not None:
+                    outcomes.append({"status": run["status"], "judge": judged, "error": run.get("error")})
+            except Exception as ex:  # noqa: BLE001 — в длительном прогоне сбой одного прогона не выводит пользователя из игры
+                if not isinstance(ex, urllib.error.HTTPError):
+                    self.errors.append(type(ex).__name__)
+                if not deadline:
+                    return
+                time.sleep(5)
 
 
 def pct(values: list[float], q: float) -> float:

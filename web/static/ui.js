@@ -26,7 +26,7 @@ export async function api(path, { method = "GET", body, raw = false } = {}) {
   try { data = await resp.json(); } catch (e) { /* пустой ответ */ }
   if (!resp.ok) {
     const msg = (data && (data.message || (Array.isArray(data.detail) ? "Проверьте заполнение формы" : data.detail))) || `Ошибка ${resp.status}`;
-    throw Object.assign(new Error(msg), { status: resp.status, errors: (data && data.errors) || [] });
+    throw Object.assign(new Error(msg), { status: resp.status, errors: (data && data.errors) || [], upgrade: data && data.upgrade });
   }
   return data;
 }
@@ -70,7 +70,8 @@ export function toast(text) {
 }
 export function errorNote(e) {
   return h("div", { class: "note err", role: "alert" }, e.message,
-    e.errors && e.errors.length ? h("ul", {}, e.errors.map((x) => h("li", {}, x))) : null);
+    e.errors && e.errors.length ? h("ul", {}, e.errors.map((x) => h("li", {}, x))) : null,
+    e.upgrade ? h("div", {}, h("a", { href: "/app#/billing" }, "Посмотреть тарифы →")) : null);
 }
 export async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("Скопировано"); }

@@ -12,8 +12,9 @@
 непустой, кроме `bad` — с ним заглушка отвечает 401, чтобы проверить обработку неверного ключа.
 
 Что отвечает: объект, проходящий JSON Schema из запроса. Для схемы вердикта судьи (`correct`, `reason`) —
-простое правило по пересечению слов ответа и эталона; для остальных схем — минимальный допустимый объект
-(пустые списки). Цифры качества с заглушкой ничего не говорят о модели — проверяется только тракт.
+простое правило по пересечению слов ответа и эталона; для схемы графа (`entities`, `relations`) — связи,
+найденные шаблонами режима без модели (если рядом есть пакет app); для остальных — минимальный допустимый
+объект. Цифры качества с заглушкой ничего не говорят о модели — проверяется только тракт.
 """
 from __future__ import annotations
 
@@ -21,8 +22,12 @@ import argparse
 import json
 import random
 import re
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 STATS = {"messages": 0, "responses": 0, "rejected": 0}
 
@@ -82,12 +87,29 @@ def verdict(prompt: str) -> dict:
     return {"correct": ok, "reason": f"заглушка: совпало {hit} из {len(stems)} основ"}
 
 
+def graph(prompt: str) -> dict:
+    """Связи по шаблонам режима без модели — чтобы сборка пакета на заглушке доходила до конца."""
+    try:
+        from app.extract import GraphBuilder, extract_with_rules
+    except ImportError:
+        return {"entities": [], "relations": []}
+    passages = [{"id": int(m.group(1)), "text": m.group(2)}
+                for m in re.finditer(r"^\[(\d+)\] (.*?)(?=^\[\d+\] |\Z)", prompt, re.S | re.M)]
+    b = GraphBuilder()
+    extract_with_rules(passages, b)
+    return {"entities": [{"name": b.display[c], "type": "Entity", "aliases": []} for c in b.display],
+            "relations": [{"subject": b.display[s], "relation": r, "object": b.display[o], "date": d, "passage": doc}
+                          for (s, r, o, doc, d) in b.edges]}
+
+
 def answer_for(schema: dict | None, prompt: str) -> str:
     if schema is None:
         return "заглушка"
     props = schema.get("properties") or {}
     if set(props) == {"correct", "reason"}:
         return json.dumps(verdict(prompt), ensure_ascii=False)
+    if set(props) == {"entities", "relations"}:
+        return json.dumps(graph(prompt), ensure_ascii=False)
     return json.dumps(instance(schema, schema), ensure_ascii=False)
 
 

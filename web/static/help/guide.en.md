@@ -120,6 +120,21 @@ Your key is used for that job only and deleted afterwards; the documents themsel
 
 A project's owner can transfer it to another admin or editor. The “History” tab shows who did what in the project. Team projects share a daily run limit — the team card shows how much of it has been used.
 
+## Plan and billing
+
+If plans are enabled on the server, the menu has a **“Plan”** section: your current plan, how many runs, projects and pack builds you have used, prices and payment history. Self-hosted installs usually have no plans — then everything is available without plan limits.
+
+| Plan | Price | What you get |
+|---|---|---|
+| Free | 0 ₽ | 3 projects, 20 runs a day, 3 pack builds a day; models only with your own key; up to 2 repeats |
+| Pro | 1,990 ₽ a month or 19,900 ₽ a year | 30 projects, 300 runs a day, graph extraction and the LLM judge on the service's model, up to 5 repeats |
+| Team | 7,990 ₽ a month or 79,900 ₽ a year per team | Everything in Pro for team projects, up to 10 members, 2000 team runs a day |
+| Enterprise | from 290,000 ₽ a year | Installed in your environment, no limits, support — on request |
+
+Pay by card, SBP or YooMoney on the YooKassa page; after paying you return to the “Plan” section. Plans are renewed manually, with no automatic charges; paying before the plan ends extends it. The Team plan is paid by a team admin — pick the team on the plan card. Runs in a paid team's projects count against the team, not your personal limit.
+
+When an action hits a plan limit, the error message has a “See plans” link.
+
 ## Automated checks in CI
 
 1. Create an API key under “Account & API” — it is shown once.

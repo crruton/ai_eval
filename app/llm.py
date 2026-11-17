@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass
 
 import httpx
@@ -172,6 +173,48 @@ class OpenAICompatLLM(_HttpLLM):
             return schema.model_validate_json(match.group(0) if match else text)
         except (KeyError, IndexError, TypeError, ValueError, ValidationError):
             raise LLMError("Модель вернула ответ не в ожидаемом формате — попробуйте более сильную модель") from None
+
+
+class _Shared:
+    """Общий клиент модели: закрывается не после задачи, а при остановке сервиса."""
+
+    def __init__(self, llm):
+        self.llm = llm
+
+    def complete(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
+        return self.llm.complete(system, user, schema)
+
+    def close(self):
+        pass
+
+
+class ClientCache:
+    """Один клиент модели сервиса на процесс.
+
+    Клиент SDK с собственным пулом соединений и TLS-контекстом, созданный на каждый прогон с судьёй,
+    оставляет в памяти процесса около 0,05 МБ; за часы непрерывной работы это сотни мегабайт.
+    Клиенты с ключом пользователя по-прежнему создаются на задачу и закрываются после неё:
+    чужой ключ не должен жить в памяти дольше задачи.
+    """
+
+    def __init__(self, factory, server: LLMConfig | None):
+        self.factory, self.server = factory, server
+        self.clients: dict[bool, object] = {}
+        self.lock = threading.Lock()
+
+    def __call__(self, cfg: LLMConfig, allow_private: bool):
+        if self.server is None or cfg != self.server:
+            return self.factory(cfg, allow_private)
+        with self.lock:
+            if allow_private not in self.clients:
+                self.clients[allow_private] = self.factory(cfg, allow_private)
+            return _Shared(self.clients[allow_private])
+
+    def close(self):
+        with self.lock:
+            for llm in self.clients.values():
+                llm.close()
+            self.clients.clear()
 
 
 def make_llm(cfg: LLMConfig, allow_private: bool):

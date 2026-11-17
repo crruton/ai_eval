@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 — для контейнера")
     p.add_argument("--port", type=int, default=9100)
     p.add_argument("--latency", default="0.1-0.6", help="задержка ответа, секунды: «мин-макс»")
     p.add_argument("--error-rate", type=float, default=0.02, help="доля ответов HTTP 500")
@@ -44,7 +45,7 @@ def main() -> int:
         def log_message(self, *args):
             pass
 
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
     return 0
 
 

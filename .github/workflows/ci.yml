@@ -59,9 +59,15 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:8765/healthz >/dev/null && break; sleep 1; done
       - run: node tests/e2e/walk.js shots
       - run: node tests/e2e/crawl_en.js shots
+      - name: Plans and payments (test payment mode)
+        run: |
+          DATA_DIR="$RUNNER_TEMP/billing" ALLOW_PRIVATE_TARGETS=true BILLING_ENABLED=true BILLING_PROVIDER=stub \
+            PUBLIC_URL=http://localhost:8766 nohup uvicorn app.main:app --port 8766 > billing-server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8766/healthz >/dev/null && break; sleep 1; done
+          BASE_URL=http://localhost:8766 node tests/e2e/billing.js shots
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: {name: browser-failure, path: "shots\nserver.log"}
+        with: {name: browser-failure, path: "shots\nserver.log\nbilling-server.log"}
 
   docker:
     runs-on: ubuntu-latest
