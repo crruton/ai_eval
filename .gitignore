@@ -41,3 +41,4 @@ __pycache__/
 data/
 deploy/.env
 measurements/
+!tools/data/
