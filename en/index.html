@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ai_eval — AI Eval — graph-based RAG testing</title>
+<meta name="description" content="A public service: connect your own RAG, pick a domain and get a report showing which kinds of reasoning it gets wrong — chains, hierarchies, negation, aggregation, versions over time — and what to do about it.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://crruton.github.io/ai_eval/en/"><link rel="alternate" hreflang="ru" href="https://crruton.github.io/ai_eval/"><link rel="alternate" hreflang="en" href="https://crruton.github.io/ai_eval/en/"><link rel="alternate" hreflang="x-default" href="https://crruton.github.io/ai_eval/">
+<meta property="og:type" content="website"><meta property="og:title" content="ai_eval — AI Eval — graph-based RAG testing"><meta property="og:description" content="A public service: connect your own RAG, pick a domain and get a report showing which kinds of reasoning it gets wrong — chains, hierarchies, negation, aggregation, versions over time — and what to do about it.">
+<meta property="og:url" content="https://crruton.github.io/ai_eval/en/"><meta property="og:site_name" content="ai_eval"><meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://opengraph.githubassets.com/1/crruton/ai_eval"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "AI Eval — graph-based RAG testing", "description": "A public service: connect your own RAG, pick a domain and get a report showing which kinds of reasoning it gets wrong — chains, hierarchies, negation, aggregation, versions over time — and what to do about it.", "url": "https://crruton.github.io/ai_eval/en/", "codeRepository": "https://github.com/crruton/ai_eval", "inLanguage": "en", "programmingLanguage": "Python", "license": "Apache-2.0", "dateModified": "2026-11-17T18:11:36Z", "author": {"@type": "Person", "name": "crruton", "url": "https://github.com/crruton"}}</script>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f24;--mut:#57606a;--line:#d8dee4;--acc:#0b5fff;--code:#f4f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--fg:#e6e9ed;--mut:#9aa4ae;--line:#2b323a;--acc:#6ea0ff;--code:#181d23}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main,footer{max-width:860px;margin:0 auto;padding:0 20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:20px;padding-bottom:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header a.brand{font-weight:700;color:var(--fg);text-decoration:none}header nav a{margin-left:14px}
+a{color:var(--acc)}.btn{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:4px 12px;text-decoration:none}
+main{padding-top:8px;padding-bottom:40px;overflow-wrap:anywhere}h1{font-size:2.1em;line-height:1.2}h2{margin-top:1.8em;border-bottom:1px solid var(--line);padding-bottom:.2em}
+pre{background:var(--code);padding:14px;border-radius:8px;overflow-x:auto;font-size:14px}code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.9em}pre code{padding:0;background:none}
+table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+img{max-width:100%;height:auto}blockquote{margin:0;padding-left:16px;border-left:4px solid var(--line);color:var(--mut)}
+footer{border-top:1px solid var(--line);padding-top:16px;padding-bottom:32px;color:var(--mut);font-size:14px}footer a{margin-right:12px;white-space:nowrap}</style>
+</head>
+<body>
+<header><a class="brand" href="https://crruton.github.io/ai_eval/en/">ai_eval</a><nav><a href="https://crruton.github.io/ai_eval/">Русский</a><a class="btn" href="https://github.com/crruton/ai_eval">Source on GitHub</a></nav></header>
+<main>
+<h1 id="ai-eval-graph-based-rag-testing">AI Eval — graph-based RAG testing</h1>
+<p><a href="../">Русский</a> · <strong>English</strong></p>
+<p>A public service: connect <strong>your own RAG</strong>, pick a domain and get a report showing which kinds
+of reasoning it gets wrong — chains, hierarchies, negation, aggregation, versions over time —
+and what to do about it.</p>
+<p>Questions and gold answers are not written by hand: they are <strong>generated from the knowledge
+graph</strong> of a domain pack. The correct answer is the result of a graph operation (path
+traversal, neighbour intersection, set difference, aggregation with entity normalisation,
+latest version, betweenness centrality).</p>
+<p>The requirements, user journeys, UI requirements and backlog live in <a href="https://github.com/crruton/ai_eval/blob/main/docs/">docs/</a> (in Russian).
+The user guide is built into the app at <code>/help</code> in both languages
+(<a href="https://github.com/crruton/ai_eval/blob/main/web/static/help/guide.en.md">English source</a>); see also the <a href="https://github.com/crruton/ai_eval/blob/main/CHANGELOG.md">changelog</a> and the
+<a href="https://github.com/crruton/ai_eval/blob/main/docs/adr/README.md">architecture decision records</a> (in Russian).</p>
+<h2 id="run-it">Run it</h2>
+<p><strong>Executable (Windows, Linux, macOS).</strong> Download <code>aieval.exe</code> from the
+<a href="https://github.com/crruton/ai_eval/blob/main/actions/workflows/build-app.yml">GitHub Actions builds</a> (artifact <code>aieval-windows</code>, kept for 7 days) or
+from a release and start it. It runs the server on this computer, picks a free port and opens
+the browser. No Python needed. Options: <code>--port</code>, <code>--data-dir</code>, <code>--no-browser</code>. On Windows there is
+also an installer, <code>aieval-setup.exe</code> (no admin rights, Start menu shortcut, uninstaller); release
+checksums are in <code>SHA256SUMS</code>. The files are not code-signed yet, so SmartScreen warns on first run.</p>
+<p><strong>Docker Compose.</strong></p>
+<pre><code class="language-bash">cp deploy/.env.example deploy/.env      # set SECRET_KEY
+docker compose -f deploy/docker-compose.yml up -d --build
+</code></pre>
+<p><strong>From source.</strong></p>
+<pre><code class="language-bash">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --port 8080        # or: python -m app
+</code></pre>
+<p>Open <a href="http://localhost:8080">http://localhost:8080</a> and click “Try without signing up”.</p>
+<h2 id="connect-your-rag">Connect your RAG</h2>
+<ol>
+<li>Create a project and choose a domain pack.</li>
+<li>Download the pack corpus (JSONL: <code>id</code>, <code>text</code>) and index it in your RAG.</li>
+<li>Add a connection. The service sends a question and reads the answer from JSON:
+   simple <code>{"question": …}</code> → <code>answer</code> / <code>contexts</code>, an OpenAI-compatible chat endpoint, or
+   your own body template and field paths.</li>
+<li>Test the connection, then start a run.</li>
+</ol>
+<p>Not reachable from the internet? Download the questions, run them on your side and upload the
+answers as a file, or use the executable / a self-hosted install.</p>
+<h2 id="the-report">The report</h2>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Graph score</strong></td>
+<td>Mean Pass Rate across categories, weighted by domain settings, 0–100</td>
+</tr>
+<tr>
+<td><strong>Pass Rate</strong></td>
+<td>Share of cases with all required facts and no forbidden ones, with a 95% Wilson interval</td>
+</tr>
+<tr>
+<td><strong>Fact Recall</strong></td>
+<td>Share of required facts found in the answer</td>
+</tr>
+<tr>
+<td><strong>Context Recall</strong></td>
+<td>Share of the needed documents among the contexts your RAG returned</td>
+</tr>
+<tr>
+<td><strong>Path Coverage</strong></td>
+<td>Share of gold graph-path nodes visible in the answer or contexts</td>
+</tr>
+</tbody>
+</table>
+<p>Plus breakdowns by 16 capabilities and by reasoning depth, a failure profile with
+recommendations, a per-case view with the reasoning subgraph, run comparison, export
+(JSON / CSV / Markdown) and a public link. The main score is deterministic. Each question can be
+asked up to five times to measure <strong>stability</strong>, and an optional <strong>LLM judge</strong> re-checks failed
+answers for paraphrases without changing the strict score.</p>
+<h2 id="domain-packs-and-languages">Domain packs and languages</h2>
+<p>Every built-in pack exists in English and in Russian: <code>core_en</code>, <code>industrial_en</code>, <code>legal_en</code>,
+<code>healthcare_en</code>, <code>finance_en</code> mirror <code>core</code>, <code>industrial</code>, <code>legal</code>, <code>healthcare</code>, <code>finance</code> case for case. A pack is a single
+YAML file — see <a href="https://github.com/crruton/ai_eval/blob/main/packs/template.yaml">packs/template.yaml</a> — and can be uploaded through the UI.</p>
+<p>The interface is available in Russian and English (RU / EN switcher in the header). The REST API
+answers in English when the request carries <code>Accept-Language: en</code> (error messages and the Markdown
+export); without the header it answers in Russian.</p>
+<p>Projects can be shared with a <strong>team</strong>: admins manage membership, editors start runs and change
+settings, viewers only read reports.</p>
+<h2 id="a-pack-from-your-own-documents">A pack from your own documents</h2>
+<p>“Domain packs” → “Build a pack from your own documents”. Upload PDF, DOCX or text: the service
+splits it into passages, extracts entities and relations, builds the graph and writes the case
+generators itself — 12 of the 16 categories, from chains and hierarchies to false links, centrality,
+abstention and injection). You can review and edit the pack before saving. Gold answers are still computed from the
+graph. Extraction runs with Claude (the service's <code>ANTHROPIC_API_KEY</code> or the user's own key),
+with OpenAI via the Responses API, with a local OpenAI-compatible model (Ollama, vLLM), or with a no-model rule baseline.</p>
+<h2 id="production">Production</h2>
+<p><code>deploy/docker-compose.prod.yml</code> runs the service behind Caddy with automatic HTTPS and strict
+start-up checks. The runbook — backups, upgrades, metrics, admin commands, abuse controls — is in
+<a href="https://github.com/crruton/ai_eval/blob/main/docs/05-production.md">docs/05-production.md</a> (in Russian).</p>
+<h2 id="embedding-and-ci">Embedding and CI</h2>
+<pre><code class="language-html">&lt;script src=&quot;https://HOST/embed.js&quot; data-widget=&quot;report&quot; data-token=&quot;SHARE_TOKEN&quot; data-lang=&quot;en&quot;&gt;&lt;/script&gt;
+&lt;script src=&quot;https://HOST/embed.js&quot; data-widget=&quot;check&quot; data-pack=&quot;core_en&quot; data-lang=&quot;en&quot;&gt;&lt;/script&gt;
+</code></pre>
+<pre><code class="language-bash">AIEVAL_KEY=ak_... python tools/aieval_ci.py --url $HOST --project $PROJECT --target $TARGET --min-score 70
+</code></pre>
+<p>A ready-made GitHub Action is included: <code>uses: crruton/ai_eval@main</code> with <code>url</code>, <code>api-key</code>,
+<code>project</code>, <code>target</code>, <code>min-score</code>, <code>repeats</code>.</p>
+<p>API reference: <code>/v1/docs</code>. Tests: <code>pip install -r requirements-dev.txt &amp;&amp; pytest</code>.</p>
+</main>
+<footer>Other projects: <a href="https://crruton.github.io/MAI/">MAI</a> <a href="https://crruton.github.io/MAN/">MAN</a> <a href="https://crruton.github.io/agentic-runners/">agentic-runners</a> <a href="https://crruton.github.io/MAG/">MAG</a> <a href="https://crruton.github.io/MAH/">MAH</a> <a href="https://crruton.github.io/MAS/">MAS</a> <a href="https://crruton.github.io/MAV/">MAV</a> <a href="https://crruton.github.io/MCP/">MCP</a> · <a href="https://github.com/crruton">github.com/crruton</a></footer>
+</body>
+</html>

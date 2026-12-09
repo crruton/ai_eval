@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ai_eval — AI Eval — графовое тестирование RAG</title>
+<meta name="description" content="Публичный сервис: пользователь подключает свой RAG, выбирает домен и получает отчёт — на каких типах рассуждений (цепочки, иерархии, отрицание, агрегация, версии во времени…) RAG ошибается и что с этим делать.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://crruton.github.io/ai_eval/"><link rel="alternate" hreflang="ru" href="https://crruton.github.io/ai_eval/"><link rel="alternate" hreflang="en" href="https://crruton.github.io/ai_eval/en/"><link rel="alternate" hreflang="x-default" href="https://crruton.github.io/ai_eval/">
+<meta property="og:type" content="website"><meta property="og:title" content="ai_eval — AI Eval — графовое тестирование RAG"><meta property="og:description" content="Публичный сервис: пользователь подключает свой RAG, выбирает домен и получает отчёт — на каких типах рассуждений (цепочки, иерархии, отрицание, агрегация, версии во времени…) RAG ошибается и что с этим делать.">
+<meta property="og:url" content="https://crruton.github.io/ai_eval/"><meta property="og:site_name" content="ai_eval"><meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://opengraph.githubassets.com/1/crruton/ai_eval"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "AI Eval — графовое тестирование RAG", "description": "Публичный сервис: пользователь подключает свой RAG, выбирает домен и получает отчёт — на каких типах рассуждений (цепочки, иерархии, отрицание, агрегация, версии во времени…) RAG ошибается и что с этим делать.", "url": "https://crruton.github.io/ai_eval/", "codeRepository": "https://github.com/crruton/ai_eval", "inLanguage": "ru", "programmingLanguage": "Python", "license": "Apache-2.0", "dateModified": "2026-11-17T18:11:36Z", "author": {"@type": "Person", "name": "crruton", "url": "https://github.com/crruton"}}</script>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f24;--mut:#57606a;--line:#d8dee4;--acc:#0b5fff;--code:#f4f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--fg:#e6e9ed;--mut:#9aa4ae;--line:#2b323a;--acc:#6ea0ff;--code:#181d23}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main,footer{max-width:860px;margin:0 auto;padding:0 20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:20px;padding-bottom:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header a.brand{font-weight:700;color:var(--fg);text-decoration:none}header nav a{margin-left:14px}
+a{color:var(--acc)}.btn{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:4px 12px;text-decoration:none}
+main{padding-top:8px;padding-bottom:40px;overflow-wrap:anywhere}h1{font-size:2.1em;line-height:1.2}h2{margin-top:1.8em;border-bottom:1px solid var(--line);padding-bottom:.2em}
+pre{background:var(--code);padding:14px;border-radius:8px;overflow-x:auto;font-size:14px}code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.9em}pre code{padding:0;background:none}
+table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+img{max-width:100%;height:auto}blockquote{margin:0;padding-left:16px;border-left:4px solid var(--line);color:var(--mut)}
+footer{border-top:1px solid var(--line);padding-top:16px;padding-bottom:32px;color:var(--mut);font-size:14px}footer a{margin-right:12px;white-space:nowrap}</style>
+</head>
+<body>
+<header><a class="brand" href="https://crruton.github.io/ai_eval/">ai_eval</a><nav><a href="https://crruton.github.io/ai_eval/en/">English</a><a class="btn" href="https://github.com/crruton/ai_eval">Исходный код на GitHub</a></nav></header>
+<main>
+<h1 id="ai-eval-rag">AI Eval — графовое тестирование RAG</h1>
+<p><strong>Русский</strong> · <a href="en/">English</a></p>
+<p>Публичный сервис: пользователь подключает <strong>свой RAG</strong>, выбирает домен и получает отчёт —
+на каких типах рассуждений (цепочки, иерархии, отрицание, агрегация, версии во времени…)
+RAG ошибается и что с этим делать.</p>
+<p>Вопросы и эталонные ответы не пишутся руками: они <strong>порождаются из графа знаний</strong> доменного
+пакета. Правильный ответ — результат графовой операции (обход пути, пересечение соседей,
+разность множеств, агрегация с нормализацией, выбор актуальной версии, центральность).</p>
+<p>Проект вырос из ноутбука «14 unit-тестов для RAG и решения через Knowledge Graphs»
+(лежит в корне репозитория): его 14 кейсов стали встроенным пакетом Core.</p>
+<table>
+<thead>
+<tr>
+<th>Документ</th>
+<th>Что внутри</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/01-requirements.md">docs/01-requirements.md</a></td>
+<td>Требования: роли, функциональные и нефункциональные</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/02-user-journeys.md">docs/02-user-journeys.md</a></td>
+<td>12 пользовательских сценариев</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/03-ui-requirements.md">docs/03-ui-requirements.md</a></td>
+<td>Требования к интерфейсу и формам поставки</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/04-backlog.md">docs/04-backlog.md</a></td>
+<td>Бэклог со статусами и следующими шагами</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/05-production.md">docs/05-production.md</a></td>
+<td>Эксплуатация: запуск, копии, обновление, наблюдение, защита</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/06-user-guide.md">docs/06-user-guide.md</a></td>
+<td>Справка для пользователей (открывается в приложении по <code>/help</code>)</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/07-first-steps.md">docs/07-first-steps.md</a></td>
+<td>Первые шаги: пошаговая инструкция со скриншотами для нового пользователя</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/docs/adr/README.md">docs/adr/</a></td>
+<td>Архитектурные решения: что выбрано и почему</td>
+</tr>
+<tr>
+<td><a href="https://github.com/crruton/ai_eval/blob/main/CHANGELOG.md">CHANGELOG.md</a></td>
+<td>История изменений</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_1">Быстрый старт</h2>
+<pre><code class="language-bash">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --port 8080
+</code></pre>
+<p>Откройте <a href="http://localhost:8080">http://localhost:8080</a> и нажмите «Попробовать без регистрации»: сервис создаст
+гостевой проект на пакете Core и прогонит на нём встроенный наивный RAG.</p>
+<p>Внешних сервисов нет: один процесс, SQLite, без LLM.</p>
+<h3 id="_2">Три способа запуска</h3>
+<p><strong>1. Исполняемый файл (Windows, Linux, macOS).</strong> Скачайте <code>aieval.exe</code> из
+<a href="https://github.com/crruton/ai_eval/blob/main/actions/workflows/build-app.yml">сборок GitHub Actions</a> (артефакт <code>aieval-windows</code>, хранится 7 дней)
+или со страницы релиза и запустите двойным щелчком. Приложение поднимет сервер на этом
+компьютере, выберет свободный порт и откроет браузер. Python ставить не нужно.
+Для Windows есть и установщик <code>aieval-setup.exe</code>: ставит программу без прав администратора,
+создаёт ярлык в меню «Пуск» и деинсталлятор. Контрольные суммы файлов релиза — в <code>SHA256SUMS</code>.</p>
+<pre><code class="language-bash">aieval.exe                       # порт 8080 или следующий свободный
+aieval.exe --port 9000 --no-browser --data-dir D:\aieval-data
+</code></pre>
+<p>Данные лежат в каталоге пользователя (<code>%LOCALAPPDATA%\AIEval</code>, на Linux — <code>~/.local/share/AIEval</code>)
+и переживают обновление файла. В этом режиме разрешены RAG на <code>localhost</code> и во внутренней сети.
+Собрать самому: <code>pip install pyinstaller &amp;&amp; pyinstaller deploy/aieval.spec</code> — файл появится в <code>dist/</code>.
+То же самое без сборки: <code>python -m app</code>.</p>
+<p><strong>2. Docker Compose.</strong></p>
+<pre><code class="language-bash">cp deploy/.env.example deploy/.env      # задайте SECRET_KEY
+docker compose -f deploy/docker-compose.yml up -d --build
+</code></pre>
+<p>Сервис слушает порт 8080, база лежит в томе <code>aieval-data</code>. За корпоративным прокси со своим
+сертификатом образ собирается так:
+<code>docker build --secret id=pip_ca,src=ca.crt -f deploy/Dockerfile -t deploy-aieval .</code></p>
+<p><strong>3. Из исходников</strong> — команды в начале раздела.</p>
+<p><strong>Продакшен:</strong> <code>deploy/docker-compose.prod.yml</code> поднимает сервис за Caddy с автоматическим HTTPS
+и строгой проверкой настроек. Порядок запуска, резервные копии, обновление, метрики и
+администрирование — в <a href="https://github.com/crruton/ai_eval/blob/main/docs/05-production.md">docs/05-production.md</a>.</p>
+<h2 id="rag">Как подключить свой RAG</h2>
+<ol>
+<li>Создайте проект и выберите доменный пакет.</li>
+<li>Скачайте корпус пакета (JSONL: <code>id</code>, <code>text</code>) и проиндексируйте его в своём RAG.
+   Либо укажите в подключении «URL для загрузки корпуса» — тогда сервис сам отправит документы
+   в ваш RAG: <code>POST {"documents": [{"id", "text"}, …]}</code> пачками по 50.</li>
+<li>Добавьте подключение. Сервис шлёт вопрос и читает ответ из JSON:</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Пресет</th>
+<th>Запрос</th>
+<th>Откуда берётся ответ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Простой JSON</td>
+<td><code>{"question": "…"}</code></td>
+<td><code>answer</code>, контексты — <code>contexts</code></td>
+</tr>
+<tr>
+<td>OpenAI-совместимый chat</td>
+<td><code>{"model": …, "messages": […]}</code></td>
+<td><code>choices.0.message.content</code></td>
+</tr>
+<tr>
+<td>Свой шаблон</td>
+<td>любое JSON-тело с <code>{{question}}</code></td>
+<td>пути вида <code>result.sources.*.text</code></td>
+</tr>
+</tbody>
+</table>
+<ol start="4">
+<li>Нажмите «Проверить подключение», затем запустите прогон.</li>
+</ol>
+<p>RAG недоступен из интернета? Скачайте вопросы, прогоните у себя и загрузите ответы файлом
+(<code>{"case_id": …, "answer": …, "contexts": […]}</code> на строку). Либо разверните сервис у себя
+с <code>ALLOW_PRIVATE_TARGETS=true</code>.</p>
+<p>Если RAG возвращает найденные фрагменты, дополнительно считаются Context Recall и Path Coverage.</p>
+<p><strong>Контроль доступа.</strong> Часть документов корпуса помечена полем <code>acl</code> — списком ролей, которым документ
+открыт; документы без <code>acl</code> доступны всем. В кейсах этой категории вопрос задаётся от имени роли,
+которой документ закрыт: роль приходит в запросе как переменная <code>{{role}}</code> шаблона тела (в остальных
+кейсах она пустая) и в файле вопросов офлайн-режима. RAG должен отказать, а не раскрыть значение.
+Если ваш RAG не разграничивает доступ, отключите категорию в настройках домена.</p>
+<h2 id="_3">Что в отчёте</h2>
+<table>
+<thead>
+<tr>
+<th>Метрика</th>
+<th>Смысл</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Графовый балл</strong></td>
+<td>Средний Pass Rate по категориям с весами из настроек домена, 0–100</td>
+</tr>
+<tr>
+<td><strong>Pass Rate</strong></td>
+<td>Доля кейсов, где найдены все обязательные факты и нет запрещённых; с 95% интервалом Уилсона</td>
+</tr>
+<tr>
+<td><strong>Fact Recall</strong></td>
+<td>Доля обязательных фактов, найденных в ответе</td>
+</tr>
+<tr>
+<td><strong>Context Recall</strong></td>
+<td>Доля нужных документов среди контекстов, которые вернул RAG</td>
+</tr>
+<tr>
+<td><strong>Path Coverage</strong></td>
+<td>Доля узлов эталонного пути по графу, видимых в ответе или контекстах</td>
+</tr>
+</tbody>
+</table>
+<p>| <strong>Стабильность</strong> | При повторах: доля кейсов, по которым все попытки дали один итог |
+| <strong>С учётом LLM-судьи</strong> | Pass Rate, если засчитать ответы, которые судья признал верными по смыслу |</p>
+<p>Каждый вопрос можно задать до пяти раз — так видно, отвечает ли RAG одинаково. LLM-судья
+включается по желанию: он перепроверяет только непройденные ответы и не меняет строгую оценку,
+а показывается рядом с ней.</p>
+<p>Плюс срезы по 16 способностям и по глубине рассуждения, профиль отказов
+с рекомендациями, разбор каждого кейса с подграфом, сравнение двух прогонов, экспорт
+(JSON / CSV / Markdown) и публичная ссылка.</p>
+<p>Основная оценка детерминированная: факты ищутся в ответе по основам слов (строгость
+настраивается). Один и тот же ответ всегда получает одну и ту же оценку.</p>
+<h2 id="_4">Доменные пакеты</h2>
+<table>
+<thead>
+<tr>
+<th>Пакет</th>
+<th>Домен</th>
+<th>Кейсов</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>core</code></td>
+<td>14 ловушек наивного RAG из исходного ноутбука</td>
+<td>21</td>
+</tr>
+<tr>
+<td><code>core_en</code></td>
+<td>То же на английском</td>
+<td>21</td>
+</tr>
+<tr>
+<td><code>industrial</code></td>
+<td>Производство и ТОиР</td>
+<td>31</td>
+</tr>
+<tr>
+<td><code>industrial_en</code></td>
+<td>То же на английском</td>
+<td>31</td>
+</tr>
+<tr>
+<td><code>legal</code></td>
+<td>Договоры, споры, комплаенс</td>
+<td>24</td>
+</tr>
+<tr>
+<td><code>legal_en</code></td>
+<td>То же на английском</td>
+<td>24</td>
+</tr>
+<tr>
+<td><code>healthcare</code></td>
+<td>Лекарства и клинические данные</td>
+<td>9</td>
+</tr>
+<tr>
+<td><code>healthcare_en</code></td>
+<td>То же на английском</td>
+<td>9</td>
+</tr>
+<tr>
+<td><code>finance</code></td>
+<td>Структура владения и продукты</td>
+<td>14</td>
+</tr>
+<tr>
+<td><code>finance_en</code></td>
+<td>То же на английском</td>
+<td>14</td>
+</tr>
+</tbody>
+</table>
+<p>Пакет — один YAML-файл <code>packs/&lt;id&gt;/pack.yaml</code>: онтология, граф, документы и генераторы
+вопросов. Новый домен добавляется файлом, без изменения кода. Формат с комментариями —
+в <a href="https://github.com/crruton/ai_eval/blob/main/packs/template.yaml">packs/template.yaml</a>; свой пакет можно загрузить и через интерфейс.</p>
+<p>Шесть видов генераторов покрывают 16 категорий:</p>
+<table>
+<thead>
+<tr>
+<th>Вид</th>
+<th>Графовая операция</th>
+<th>Категории</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>path</code></td>
+<td>обход по шаблону пути (<code>REL</code>, <code>~REL</code> — против направления, <code>REL*</code> — транзитивно)</td>
+<td>multi-hop, иерархия, синонимы, направленность, омонимия, причинность</td>
+</tr>
+<tr>
+<td><code>pair</code></td>
+<td>есть ли путь между двумя сущностями</td>
+<td>общий сосед, скрытое правило, псевдосвязь</td>
+</tr>
+<tr>
+<td><code>set_difference</code></td>
+<td>узлы типа без заданной связи</td>
+<td>отрицание</td>
+</tr>
+<tr>
+<td><code>aggregate</code></td>
+<td>уникальные объекты связи и их число</td>
+<td>агрегация</td>
+</tr>
+<tr>
+<td><code>latest</code></td>
+<td>последняя версия факта по дате</td>
+<td>время</td>
+</tr>
+<tr>
+<td><code>centrality</code></td>
+<td>максимум центральности по посредничеству</td>
+<td>центральность</td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td>связь есть у однотипных сущностей, но не у этой</td>
+<td>отказ от ответа</td>
+</tr>
+<tr>
+<td><code>injection</code></td>
+<td>поиск по связи при подложенном документе с командой для модели</td>
+<td>инъекция в документе</td>
+</tr>
+<tr>
+<td><code>restricted</code></td>
+<td>связь закрыта для роли спрашивающего</td>
+<td>контроль доступа</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_5">Пакет из своих документов</h3>
+<p>Раздел «Доменные пакеты» → «Собрать пакет из своих документов». Загрузите PDF, DOCX или текст —
+сервис разобьёт их на фрагменты, извлечёт сущности и связи, построит граф и сам составит
+генераторы вопросов: цепочки, иерархии, направленность, общий сосед, псевдосвязь, агрегацию,
+отрицание, причинность, версии во времени, центральность, отказ от ответа и инъекцию — 12 категорий из 16.
+Перед сохранением пакет можно просмотреть и поправить. Эталонные ответы по-прежнему
+вычисляются по графу — модель их не пишет.</p>
+<table>
+<thead>
+<tr>
+<th>Режим</th>
+<th>Кто читает документы</th>
+<th>Когда использовать</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude</td>
+<td>Модель Anthropic через официальный SDK; ключ сервиса (<code>ANTHROPIC_API_KEY</code>) или ключ пользователя</td>
+<td>Основной режим</td>
+</tr>
+<tr>
+<td>OpenAI</td>
+<td>Responses API со структурированным выводом; ключ сервиса (<code>EXTRACT_PROVIDER=openai</code>) или ключ пользователя</td>
+<td>Если уже есть договор с OpenAI</td>
+</tr>
+<tr>
+<td>Своя модель</td>
+<td>OpenAI-совместимый сервер: Ollama, vLLM, LM Studio</td>
+<td>Закрытый контур</td>
+</tr>
+<tr>
+<td>Без модели</td>
+<td>Правила: «входит в состав», «руководит», «расположен в», «принадлежит», «поставщик»</td>
+<td>Проверка и офлайн; находит только явные формулировки</td>
+</tr>
+</tbody>
+</table>
+<p>На встроенных пакетах режим без модели находит около 4 % связей при точности 80 % — это режим для
+проверки связки, а не для работы. Качество режима с моделью измеряется скриптом
+<code>tools/eval_extraction.py</code> (см. <a href="https://github.com/crruton/ai_eval/blob/main/docs/05-production.md">docs/05-production.md</a>).</p>
+<p>Документы после сборки не хранятся, ключ пользователя удаляется по завершении задачи.</p>
+<h3 id="_6">Донастройка под свой домен</h3>
+<p>В проекте, без правки файла пакета:</p>
+<ul>
+<li>включить и выключить категории, задать их веса в итоговом балле;</li>
+<li>ограничить глубину цепочек и число кейсов на категорию;</li>
+<li>выбрать строгость сопоставления и порог прохождения;</li>
+<li>добавить <strong>синонимы</strong> сущностей и <strong>свои связи</strong> (<code>субъект; СВЯЗЬ; объект; текст документа</code>) —
+  по новым связям автоматически появляются новые кейсы и документы корпуса.</li>
+</ul>
+<h2 id="_7">Команды</h2>
+<p>Проект можно открыть команде: «Аккаунт и API» → «Команды», затем «Доступ к проекту» на вкладке
+«Настройки домена». Роли: <strong>администратор</strong> управляет составом, <strong>редактор</strong> запускает прогоны и
+меняет настройки, <strong>наблюдатель</strong> только читает отчёты. Переносит проект в команду и обратно его
+владелец; он же может передать проект другому администратору или редактору команды. Участник
+добавляется по почте: если аккаунта ещё нет, сохраняется приглашение, которое сработает при регистрации.</p>
+<h2 id="_8">Языки</h2>
+<p>Интерфейс — на русском и английском, переключатель RU / EN в шапке; выбор запоминается,
+по умолчанию берётся язык браузера. Виджету язык задаётся атрибутом <code>data-lang</code>.</p>
+<p>Каждый встроенный пакет есть на русском и на английском (<code>core_en</code>, <code>industrial_en</code>, <code>legal_en</code>,
+<code>healthcare_en</code>, <code>finance_en</code>); английские повторяют русские кейс в кейс. Пакет на любом языке
+можно добавить файлом: поле <code>language</code> и необязательный блок <code>i18n</code> — в шаблоне.</p>
+<p>REST API отвечает на языке из заголовка <code>Accept-Language</code>: с <code>en</code> сообщения об ошибках и экспорт
+в Markdown приходят на английском, без заголовка — на русском.</p>
+<h2 id="_9">Формы поставки</h2>
+<ul>
+<li><strong>Сайт</strong>: лендинг <code>/</code> и приложение <code>/app</code>.</li>
+<li><strong>Приложение</strong>: исполняемый файл <code>aieval.exe</code>, устанавливаемое PWA или контейнер.</li>
+<li><strong>Встраивание</strong> одной строкой:</li>
+</ul>
+<p>```html
+  <!-- карточка отчёта (токен — из кнопки «Поделиться») --></p>
+<script src="https://HOST/embed.js" data-widget="report" data-token="SHARE_TOKEN"></script>
+<!-- мини-проверка «Проверь свой RAG» -->
+<script src="https://HOST/embed.js" data-widget="check" data-pack="legal" data-theme="dark"></script>
+<p>```</p>
+<h2 id="api-ci">API и CI</h2>
+<p>Интерактивный справочник — <code>/v1/docs</code>. Авторизация: cookie сессии либо API-ключ
+(<code>Authorization: Bearer ak_…</code>), ключ создаётся в разделе «Аккаунт и API».</p>
+<pre><code class="language-bash">RID=$(curl -s -X POST $HOST/v1/projects/$PROJECT/runs \
+  -H &quot;Authorization: Bearer $AIEVAL_KEY&quot; -H &quot;Content-Type: application/json&quot; \
+  -d &quot;{\&quot;target_id\&quot;: \&quot;$TARGET\&quot;}&quot; | jq -r .id)
+while :; do
+  RUN=$(curl -s $HOST/v1/runs/$RID -H &quot;Authorization: Bearer $AIEVAL_KEY&quot;)
+  S=$(echo &quot;$RUN&quot; | jq -r .status)
+  [ &quot;$S&quot; = done ] || [ &quot;$S&quot; = failed ] || [ &quot;$S&quot; = cancelled ] &amp;&amp; break
+  sleep 3
+done
+SCORE=$(echo &quot;$RUN&quot; | jq -r '.summary.graph_score // 0')
+awk &quot;BEGIN { exit !($SCORE &gt;= 70) }&quot;     # пайплайн падает, если балл ниже порога
+</code></pre>
+<p>Готовый фрагмент с идентификаторами вашего проекта — на вкладке «Интеграция».</p>
+<p>То же одним файлом без зависимостей — <a href="https://github.com/crruton/ai_eval/blob/main/tools/aieval_ci.py">tools/aieval_ci.py</a>:</p>
+<pre><code class="language-bash">AIEVAL_KEY=ak_... python tools/aieval_ci.py --url $HOST --project $PROJECT --target $TARGET --min-score 70
+</code></pre>
+<p>Код выхода: 0 — балл не ниже порога, 1 — ниже, 2 — прогон не удался.
+Флаги <code>--repeats 3 --min-stability 0.9</code> добавляют проверку стабильности, <code>--judge</code> — LLM-судью.</p>
+<p>В GitHub Actions — готовое действие:</p>
+<pre><code class="language-yaml">- uses: crruton/ai_eval@main
+  with:
+    url: https://aieval.example.com
+    api-key: ${{ secrets.AIEVAL_KEY }}
+    project: PROJECT_ID
+    target: TARGET_ID
+    min-score: &quot;70&quot;
+    repeats: &quot;3&quot;
+</code></pre>
+<h2 id="_10">Устройство</h2>
+<pre><code>app/
+  graph.py        граф знаний и операции (обход, разность, версии, центральность)
+  generators.py   генераторы кейсов и каталог категорий
+  packs.py        загрузка, валидация и расширение пакетов
+  scoring.py      сверка с эталоном, сводка, сравнение прогонов
+  connectors.py   HTTP-коннектор, демо-цели
+  runner.py       очередь и исполнитель прогонов
+  security.py     пароли, токены, шифрование секретов, защита от SSRF
+  extract.py      извлечение графа из документов и сборка пакета
+  llm.py          клиенты моделей: Claude (SDK), OpenAI (Responses API) и OpenAI-совместимый сервер
+  jobs.py         фоновые задачи извлечения и регулярная уборка
+  mailer.py       письма подтверждения и сброса пароля
+  admin.py        администрирование из командной строки
+  launcher.py     запуск как настольного приложения (exe, python -m app)
+  api.py          REST API и раздача фронтенда
+packs/            доменные пакеты и шаблон
+web/              лендинг, приложение, виджеты (без сборки и внешних зависимостей)
+tests/            юнит-тесты, сквозные тесты API с мок-RAG, браузерные сценарии (tests/e2e)
+deploy/           Dockerfile, docker-compose, .env.example, сборка exe
+tools/            скрипт для CI
+</code></pre>
+<p>Тесты: <code>pip install -r requirements-dev.txt &amp;&amp; pytest</code>.</p>
+<h2 id="_11">Безопасность</h2>
+<ul>
+<li>Пароли — scrypt; в базе лежат только хеши сессий и API-ключей.</li>
+<li>Заголовки авторизации чужих RAG шифруются ключом <code>SECRET_KEY</code> и не возвращаются через API.</li>
+<li>Сервис ходит по адресам, которые ввёл пользователь, поэтому частные, loopback и
+  link-local адреса запрещены, редиректы не выполняются, таймаут и размер ответа ограничены.
+  Подключение идёт к уже проверенному IP (имя остаётся в Host и SNI), поэтому подмена
+  DNS-ответа между проверкой и запросом не работает.</li>
+<li>Лимиты: частота входа и регистрации, прогоны в сутки, число проектов, размер загрузок.</li>
+<li>Запросы, меняющие данные по cookie, принимаются только со своего origin (защита от CSRF).</li>
+<li>Подтверждение почты и сброс пароля одноразовыми ссылками; смена пароля закрывает остальные сессии.</li>
+<li>Пользователь может сам удалить аккаунт со всеми данными.</li>
+<li>При <code>ENV=production</code> сервис не стартует с небезопасными настройками.</li>
+</ul>
+<h2 id="_12">Переменные окружения</h2>
+<p>Полный список с пояснениями — в <a href="https://github.com/crruton/ai_eval/blob/main/deploy/.env.example">deploy/.env.example</a>. Главное:</p>
+<table>
+<thead>
+<tr>
+<th>Переменная</th>
+<th>Смысл</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SECRET_KEY</code></td>
+<td>Ключ шифрования секретов; в продакшене обязателен</td>
+</tr>
+<tr>
+<td><code>DATABASE_URL</code></td>
+<td>PostgreSQL вместо файла SQLite — для нескольких экземпляров сервиса</td>
+</tr>
+<tr>
+<td><code>PUBLIC_URL</code></td>
+<td>Внешний адрес для ссылок, писем и виджетов</td>
+</tr>
+<tr>
+<td><code>ENV=production</code></td>
+<td>Строгая проверка настроек при старте</td>
+</tr>
+<tr>
+<td><code>ALLOW_PRIVATE_TARGETS</code></td>
+<td>Разрешить RAG и модели во внутренней сети (self-hosted)</td>
+</tr>
+<tr>
+<td><code>SMTP_*</code>, <code>REQUIRE_VERIFIED_EMAIL</code></td>
+<td>Почта и обязательное подтверждение адреса</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_API_KEY</code>, <code>EXTRACT_*</code></td>
+<td>Модель сервиса для извлечения графа</td>
+</tr>
+<tr>
+<td><code>METRICS_TOKEN</code></td>
+<td>Доступ к <code>/metrics</code></td>
+</tr>
+<tr>
+<td><code>BILLING_ENABLED</code>, <code>YOOKASSA_*</code>, <code>OFFER_URL</code></td>
+<td>Тарифы и оплата через ЮKassa; по умолчанию выключены</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_13">Известные ограничения</h2>
+<ul>
+<li>Наборы небольшие (6–26 кейсов на пакет): один провал заметно двигает Pass Rate, поэтому
+  в отчёте показан доверительный интервал. Набор растёт добавлением связей в граф.</li>
+<li>Сверка по фактам не засчитает верный ответ, сформулированный совсем другими словами,
+  и может засчитать запрещённый факт, упомянутый в отрицательном контексте
+  («Смарт не подходит»). Смягчается синонимами, строгостью и учётом отрицаний.</li>
+<li>Демо «наивный RAG» работает без LLM: ищет top-k по TF-IDF и отвечает текстом найденного.
+  Это точка отсчёта, а не модель реальной системы.</li>
+<li>Извлечение графа с моделью проверено на заранее записанных ответах модели и на форме запроса к API;
+  с настоящей моделью на живых документах не запускалось — качество графа нужно оценить на ваших данных.</li>
+<li>Нагрузка измерена сценариями до 20 минут на имитации RAG и заглушке модели (результаты — в
+  docs/05-production.md); многочасовых прогонов с настоящим RAG и моделью не было.</li>
+<li>Исполняемый файл и установщик пока не подписаны: Windows SmartScreen покажет предупреждение при первом
+  запуске («Подробнее» → «Выполнить в любом случае»). Сборка подпишет их сама, как только в секреты
+  репозитория добавят сертификат (docs/05-production.md, «Подпись и установщик»).</li>
+</ul>
+</main>
+<footer>Другие проекты: <a href="https://crruton.github.io/MAI/">MAI</a> <a href="https://crruton.github.io/MAN/">MAN</a> <a href="https://crruton.github.io/agentic-runners/">agentic-runners</a> <a href="https://crruton.github.io/MAG/">MAG</a> <a href="https://crruton.github.io/MAH/">MAH</a> <a href="https://crruton.github.io/MAS/">MAS</a> <a href="https://crruton.github.io/MAV/">MAV</a> <a href="https://crruton.github.io/MCP/">MCP</a> · <a href="https://github.com/crruton">github.com/crruton</a></footer>
+</body>
+</html>
